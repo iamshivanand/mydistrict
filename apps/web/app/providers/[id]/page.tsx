@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, getStoredToken } from "../../../lib/api";
+import { SkillCard, type SkillCredentialItem } from "../../components/SkillCard";
 
 interface SlotItem {
   hour: number;
@@ -23,12 +24,19 @@ function tomorrowDateStr() {
 export default function ProviderDetail({ params }: { params: { id: string } }) {
   const [data, setData] = useState<{
     provider: {
+      id: string;
       userId?: string;
       displayName: string;
       bio?: string;
       avgRating: number;
       totalReviews?: number;
       isAvailable?: boolean;
+      skillCardNumber?: string | null;
+      skillTier?: string;
+      skillHeadline?: string | null;
+      experienceYears?: number;
+      district?: { name: string } | null;
+      credentials?: SkillCredentialItem[];
       showLocation: boolean;
       lat?: number;
       lng?: number;
@@ -149,6 +157,8 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
               ) : null}
             </div>
           </div>
+
+          <SkillCard provider={data.provider} />
 
           <div className="card">
             <h3 style={{ margin: "0 0 12px" }}>Customer Reviews ({data.reviews.length})</h3>

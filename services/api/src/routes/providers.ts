@@ -1,9 +1,14 @@
 import { Router } from "express";
 import { prisma } from "../utils/db";
-import { OnboardProviderSchema } from "@mydistrict/shared-types";
+import {
+  CreateCredentialSchema,
+  OnboardProviderSchema,
+  UpdateSkillCardSchema,
+} from "@mydistrict/shared-types";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { validate } from "../middleware/validate";
 import { kycUpload, publicFileUrl } from "../middleware/upload";
+import { generateSkillCardNumber, recomputeProviderSkillTier } from "../utils/skillCard";
 
 const r = Router();
 
@@ -22,11 +27,29 @@ const PUBLIC_PROVIDER_SELECT = {
   isAvailable: true,
   workStartHour: true,
   workEndHour: true,
+  skillCardNumber: true,
+  experienceYears: true,
+  skillHeadline: true,
+  skillTier: true,
   verificationStatus: true,
   createdAt: true,
   updatedAt: true,
   district: true,
   services: { where: { active: true }, include: { service: { include: { category: true } } } },
+  credentials: {
+    where: { status: "APPROVED" },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      type: true,
+      title: true,
+      issuer: true,
+      year: true,
+      description: true,
+      documentUrl: true,
+      reviewedAt: true,
+    },
+  },
   user: { select: { id: true, name: true } },
 } as const;
 
@@ -36,15 +59,22 @@ function sanitizePublicProvider<T extends { showLocation: boolean; lat: number |
 
 // Public provider discovery (APPROVED only)
 r.get("/", async (req, res) => {
-  const { serviceId, districtId, pincode, minRating, q } = req.query as Record<string, string | undefined>;
+  const { categoryId, serviceId, districtId, pincode, minRating, q, skillTier } = req.query as Record<string, string | undefined>;
   const providers = await prisma.providerProfile.findMany({
     where: {
       verificationStatus: "APPROVED",
       ...(districtId ? { districtId } : {}),
       ...(pincode ? { pincodeCode: pincode } : {}),
       ...(minRating ? { avgRating: { gte: Number(minRating) } } : {}),
+      ...(skillTier && ["BASIC", "WORK_VERIFIED", "CERTIFIED_PRO"].includes(skillTier)
+        ? { skillTier: skillTier as never }
+        : {}),
       ...(q ? { displayName: { contains: q, mode: "insensitive" } } : {}),
-      ...(serviceId ? { services: { some: { serviceId, active: true } } } : {}),
+      ...(serviceId
+        ? { services: { some: { serviceId, active: true } } }
+        : categoryId
+          ? { services: { some: { active: true, service: { categoryId } } } }
+          : {}),
     },
     select: PUBLIC_PROVIDER_SELECT,
     take: 50,
@@ -139,9 +169,74 @@ r.get("/me/status", requireAuth, async (req: AuthRequest, res) => {
       district: true,
       services: { include: { service: true } },
       leaves: { orderBy: { date: "asc" } },
+      credentials: { orderBy: { createdAt: "desc" } },
     },
   });
   res.json({ profile: p });
+});
+
+r.put("/me/skill-card", requireAuth, validate(UpdateSkillCardSchema), async (req: AuthRequest, res) => {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  if (!profile) return res.status(404).json({ error: "No provider profile" });
+  const { skillHeadline, experienceYears } = req.body as {
+    skillHeadline?: string;
+    experienceYears?: number;
+  };
+  const updated = await prisma.providerProfile.update({
+    where: { id: profile.id },
+    data: {
+      ...(skillHeadline !== undefined ? { skillHeadline } : {}),
+      ...(experienceYears !== undefined ? { experienceYears } : {}),
+      ...(profile.skillCardNumber ? {} : { skillCardNumber: generateSkillCardNumber(profile.id) }),
+    },
+  });
+  res.json({ profile: updated });
+});
+
+r.post(
+  "/me/credentials",
+  requireAuth,
+  kycUpload.single("document"),
+  async (req: AuthRequest, res) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return res.status(404).json({ error: "No provider profile" });
+
+    const parsed = CreateCredentialSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid credential" });
+    }
+    const { type, title, issuer, year, description } = parsed.data;
+    const documentUrl = req.file ? publicFileUrl(req.file.filename) : null;
+
+    const credential = await prisma.providerCredential.create({
+      data: {
+        providerId: profile.id,
+        type,
+        title,
+        issuer: issuer ?? null,
+        year: year ?? null,
+        description: description ?? null,
+        documentUrl,
+      },
+    });
+    if (!profile.skillCardNumber) {
+      await prisma.providerProfile.update({
+        where: { id: profile.id },
+        data: { skillCardNumber: generateSkillCardNumber(profile.id) },
+      });
+    }
+    res.status(201).json({ credential });
+  }
+);
+
+r.delete("/me/credentials/:id", requireAuth, async (req: AuthRequest, res) => {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  if (!profile) return res.status(404).json({ error: "No provider profile" });
+  await prisma.providerCredential.deleteMany({
+    where: { id: req.params.id, providerId: profile.id },
+  });
+  const skillTier = await recomputeProviderSkillTier(profile.id);
+  res.json({ ok: true, skillTier });
 });
 
 r.put("/me/availability", requireAuth, async (req: AuthRequest, res) => {

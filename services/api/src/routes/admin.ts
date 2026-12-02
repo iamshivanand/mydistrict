@@ -2,8 +2,9 @@ import { Router } from "express";
 import { prisma } from "../utils/db";
 import { requireAdmin } from "../middleware/auth";
 import { AuthRequest } from "../middleware/auth";
-import { ReviewProviderSchema, BlockUserSchema } from "@mydistrict/shared-types";
+import { ReviewProviderSchema, BlockUserSchema, ReviewCredentialSchema } from "@mydistrict/shared-types";
 import { validate } from "../middleware/validate";
+import { generateSkillCardNumber, recomputeProviderSkillTier } from "../utils/skillCard";
 
 const r = Router();
 r.use(...requireAdmin);
@@ -16,7 +17,12 @@ async function audit(actorId: string, action: string, targetType: string, target
 r.get("/providers/pending", async (_req, res) => {
   const list = await prisma.providerProfile.findMany({
     where: { verificationStatus: "PENDING" },
-    include: { user: true, district: true, services: { include: { service: true } } },
+    include: {
+      user: true,
+      district: true,
+      services: { include: { service: true } },
+      credentials: { orderBy: { createdAt: "desc" } },
+    },
     orderBy: { createdAt: "asc" },
     take: 100,
   });
@@ -28,7 +34,12 @@ r.get("/providers", async (req, res) => {
   res.json({
     providers: await prisma.providerProfile.findMany({
       where: status ? { verificationStatus: status as never } : {},
-      include: { user: true, district: true, services: { include: { service: true } } },
+      include: {
+        user: true,
+        district: true,
+        services: { include: { service: true } },
+        credentials: { orderBy: { createdAt: "desc" } },
+      },
       orderBy: { createdAt: "desc" }, take: 100,
     }),
   });
@@ -41,13 +52,82 @@ r.post("/providers/:id/review", validate(ReviewProviderSchema), async (req: Auth
   const map = { APPROVE: "APPROVED", REJECT: "REJECTED", SUSPEND: "SUSPENDED" } as const;
   const updated = await prisma.providerProfile.update({
     where: { id: profile.id },
-    data: { verificationStatus: map[action], rejectionReason: reason ?? null, reviewedById: req.userId!, reviewedAt: new Date() },
+    data: {
+      verificationStatus: map[action],
+      rejectionReason: reason ?? null,
+      reviewedById: req.userId!,
+      reviewedAt: new Date(),
+      ...(action === "APPROVE" && !profile.skillCardNumber
+        ? { skillCardNumber: generateSkillCardNumber(profile.id) }
+        : {}),
+    },
   });
   await audit(req.userId!, `PROVIDER_${action}`, "ProviderProfile", profile.id, { reason });
   await prisma.notification.create({
     data: { userId: profile.userId, channel: "IN_APP", title: `KYC ${map[action]}`, body: reason ?? `Your profile was ${map[action]}`, payload: {} },
   });
   res.json({ profile: updated });
+});
+
+r.get("/credentials", async (req, res) => {
+  const { status } = req.query as { status?: string };
+  const credentials = await prisma.providerCredential.findMany({
+    where: status && ["PENDING", "APPROVED", "REJECTED"].includes(status) ? { status: status as never } : {},
+    include: {
+      provider: {
+        select: {
+          id: true,
+          displayName: true,
+          skillCardNumber: true,
+          skillTier: true,
+          district: true,
+          user: { select: { phone: true, name: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  res.json({ credentials });
+});
+
+r.post("/credentials/:id/review", validate(ReviewCredentialSchema), async (req: AuthRequest, res) => {
+  const { status, reviewNote } = req.body as { status: "APPROVED" | "REJECTED"; reviewNote?: string };
+  const cred = await prisma.providerCredential.findUnique({
+    where: { id: req.params.id },
+    include: { provider: { select: { id: true, userId: true } } },
+  });
+  if (!cred) return res.status(404).json({ error: "Credential not found" });
+
+  const updated = await prisma.providerCredential.update({
+    where: { id: cred.id },
+    data: {
+      status,
+      reviewNote: reviewNote ?? null,
+      reviewedById: req.userId!,
+      reviewedAt: new Date(),
+    },
+  });
+
+  const skillTier = await recomputeProviderSkillTier(cred.providerId);
+  await audit(req.userId!, `CREDENTIAL_${status}`, "ProviderCredential", cred.id, {
+    providerId: cred.providerId,
+    type: cred.type,
+    reviewNote,
+  });
+  await prisma.notification.create({
+    data: {
+      userId: cred.provider.userId,
+      channel: "IN_APP",
+      title: `Skill Credential ${status}`,
+      body:
+        status === "APPROVED"
+          ? `Your "${cred.title}" was verified. Skill Card tier: ${skillTier.replace("_", " ")}.`
+          : `Your "${cred.title}" was rejected${reviewNote ? `: ${reviewNote}` : "."}`,
+      payload: { credentialId: cred.id, skillTier },
+    },
+  });
+  res.json({ credential: updated, skillTier });
 });
 
 // Users: list / block / unblock

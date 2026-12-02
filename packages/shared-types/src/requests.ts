@@ -1,10 +1,12 @@
 import { z } from "zod";
 import {
   BookingStatusSchema,
+  CredentialTypeSchema,
   IdTypeSchema,
   PaymentModeSchema,
   ProviderReviewActionSchema,
   RoleSchema,
+  SkillTierSchema,
   UserStatusSchema,
   VerificationStatusSchema,
 } from "./enums";
@@ -117,10 +119,12 @@ export const OnboardProviderSchema = z.object({
 export type OnboardProviderInput = z.infer<typeof OnboardProviderSchema>;
 
 export const ProviderQuerySchema = z.object({
+  categoryId: optionalCuid,
   serviceId: optionalCuid,
   districtId: optionalCuid,
   pincode: z.preprocess(emptyToUndefinedString, z.string().regex(/^\d{6}$/).optional()),
   minRating: z.preprocess(emptyToUndefinedNumber, z.number().min(0).max(5).optional()),
+  skillTier: z.preprocess(emptyToUndefinedString, SkillTierSchema.optional()),
   q: optionalTrimmedString(100),
 });
 export type ProviderQueryInput = z.infer<typeof ProviderQuerySchema>;
@@ -228,3 +232,25 @@ export const AdminAuditLogsQuerySchema = z.object({
   limit: z.preprocess(emptyToUndefinedNumber, z.number().int().min(1).max(200).optional()),
 });
 export type AdminAuditLogsQueryInput = z.infer<typeof AdminAuditLogsQuerySchema>;
+
+// ---- Skill Card & Credentials ----
+export const UpdateSkillCardSchema = z.object({
+  skillHeadline: optionalTrimmedString(140),
+  experienceYears: z.preprocess(emptyToUndefinedNumber, z.number().int().min(0).max(60).optional()),
+});
+export type UpdateSkillCardInput = z.infer<typeof UpdateSkillCardSchema>;
+
+export const CreateCredentialSchema = z.object({
+  type: CredentialTypeSchema,
+  title: z.string().trim().min(2).max(120),
+  issuer: optionalTrimmedString(120),
+  year: z.preprocess(emptyToUndefinedNumber, z.number().int().min(1950).max(2035).optional()),
+  description: optionalTrimmedString(500),
+});
+export type CreateCredentialInput = z.infer<typeof CreateCredentialSchema>;
+
+export const ReviewCredentialSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+  reviewNote: optionalTrimmedString(400),
+});
+export type ReviewCredentialInput = z.infer<typeof ReviewCredentialSchema>;

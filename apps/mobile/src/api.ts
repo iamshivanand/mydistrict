@@ -91,6 +91,17 @@ export interface ProviderServiceItem {
   };
 }
 
+export interface SkillCredential {
+  id: string;
+  type: string;
+  title: string;
+  issuer?: string | null;
+  year?: number | null;
+  description?: string | null;
+  documentUrl?: string | null;
+  status?: string;
+}
+
 export interface ProviderSummary {
   id: string;
   userId: string;
@@ -101,6 +112,11 @@ export interface ProviderSummary {
   showLocation: boolean;
   lat?: number | null;
   lng?: number | null;
+  skillCardNumber?: string | null;
+  skillTier?: string;
+  skillHeadline?: string | null;
+  experienceYears?: number;
+  credentials?: SkillCredential[];
   district?: District;
   services: ProviderServiceItem[];
 }

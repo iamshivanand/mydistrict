@@ -23,6 +23,9 @@ export const PaymentStatusSchema = z.enum([
 ]);
 export const IdTypeSchema = z.enum(["AADHAAR", "PAN", "DL", "VOTER", "OTHER"]);
 export const ProviderReviewActionSchema = z.enum(["APPROVE", "REJECT", "SUSPEND"]);
+export const SkillTierSchema = z.enum(["BASIC", "WORK_VERIFIED", "CERTIFIED_PRO"]);
+export const CredentialTypeSchema = z.enum(["DEGREE", "DIPLOMA", "CERTIFICATE", "LICENSE", "PRIOR_WORK"]);
+export const CredentialStatusSchema = z.enum(["PENDING", "APPROVED", "REJECTED"]);
 
 export type Role = z.infer<typeof RoleSchema>;
 export type UserStatus = z.infer<typeof UserStatusSchema>;
@@ -32,3 +35,6 @@ export type PaymentMode = z.infer<typeof PaymentModeSchema>;
 export type PaymentStatus = z.infer<typeof PaymentStatusSchema>;
 export type IdType = z.infer<typeof IdTypeSchema>;
 export type ProviderReviewAction = z.infer<typeof ProviderReviewActionSchema>;
+export type SkillTier = z.infer<typeof SkillTierSchema>;
+export type CredentialType = z.infer<typeof CredentialTypeSchema>;
+export type CredentialStatus = z.infer<typeof CredentialStatusSchema>;

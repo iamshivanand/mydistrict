@@ -47,7 +47,7 @@ export default function App() {
 
   const tabs = [
     { key: "browse" as const, label: "Explore", icon: "🔍" },
-    { key: "bookings" as const, label: "Bookings", icon: "📋" },
+    ...(loggedIn ? [{ key: "bookings" as const, label: "Bookings", icon: "📋" }] : []),
     ...(loggedIn && isProvider
       ? [{ key: "provider" as const, label: "Jobs", icon: "🛠️" }]
       : []),

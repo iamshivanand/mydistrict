@@ -1,6 +1,7 @@
 import { createApiClient } from "@mydistrict/api-client";
 
 const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
+export const API_FILES = baseUrl.replace(/\/api\/v1\/?$/, "");
 const ACCESS_KEY = "md_token";
 const REFRESH_KEY = "md_refresh_token";
 

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, getStoredToken } from "../../lib/api";
+import { api, API_FILES, getStoredToken } from "../../lib/api";
+import { SkillCard, type SkillCredentialItem } from "../components/SkillCard";
 
 interface ProviderService {
   serviceId: string;
@@ -25,9 +26,14 @@ interface ProviderProfile {
   isAvailable?: boolean;
   workStartHour?: number;
   workEndHour?: number;
+  skillCardNumber?: string | null;
+  skillTier?: string;
+  skillHeadline?: string | null;
+  experienceYears?: number;
   district?: { name: string };
   services: ProviderService[];
   leaves?: ProviderLeave[];
+  credentials?: SkillCredentialItem[];
 }
 
 interface ProviderBooking {
@@ -56,6 +62,14 @@ export default function ProviderDashboardPage() {
   const [leaveReason, setLeaveReason] = useState("");
   const [workStart, setWorkStart] = useState(9);
   const [workEnd, setWorkEnd] = useState(19);
+  const [skillHeadline, setSkillHeadline] = useState("");
+  const [experienceYears, setExperienceYears] = useState(0);
+  const [credType, setCredType] = useState<"PRIOR_WORK" | "CERTIFICATE" | "DIPLOMA" | "DEGREE" | "LICENSE">("PRIOR_WORK");
+  const [credTitle, setCredTitle] = useState("");
+  const [credIssuer, setCredIssuer] = useState("");
+  const [credYear, setCredYear] = useState("");
+  const [credDesc, setCredDesc] = useState("");
+  const [credFile, setCredFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ text: string; kind: "ok" | "err" } | null>(null);
 
@@ -71,6 +85,8 @@ export default function ProviderDashboardPage() {
       if (statusRes.profile) {
         setWorkStart(statusRes.profile.workStartHour ?? 9);
         setWorkEnd(statusRes.profile.workEndHour ?? 19);
+        setSkillHeadline(statusRes.profile.skillHeadline ?? "");
+        setExperienceYears(statusRes.profile.experienceYears ?? 0);
       }
       const map: Record<string, string> = {};
       for (const s of statusRes.profile?.services ?? []) {
@@ -113,6 +129,57 @@ export default function ProviderDashboardPage() {
     }
   }
 
+
+  async function saveSkillCard(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await api().put("/providers/me/skill-card", {
+        skillHeadline: skillHeadline.trim() || undefined,
+        experienceYears: Number(experienceYears) || 0,
+      });
+      setMsg({ text: "Skill Card profile updated.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function submitCredential(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("type", credType);
+      fd.append("title", credTitle.trim());
+      if (credIssuer.trim()) fd.append("issuer", credIssuer.trim());
+      if (credYear.trim()) fd.append("year", credYear.trim());
+      if (credDesc.trim()) fd.append("description", credDesc.trim());
+      if (credFile) fd.append("document", credFile);
+      await api().postForm("/providers/me/credentials", fd);
+      setCredTitle("");
+      setCredIssuer("");
+      setCredYear("");
+      setCredDesc("");
+      setCredFile(null);
+      setMsg({ text: "Credential submitted for admin verification.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function deleteCredential(id: string) {
+    setMsg(null);
+    try {
+      await api().request(`/providers/me/credentials/${id}`, "DELETE");
+      setMsg({ text: "Credential removed.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
   async function toggleAvailability(nextVal: boolean) {
     setMsg(null);
     try {
@@ -127,6 +194,7 @@ export default function ProviderDashboardPage() {
       setMsg({ text: (err as Error).message, kind: "err" });
     }
   }
+
 
   async function saveHours(e: React.FormEvent) {
     e.preventDefault();
@@ -143,6 +211,7 @@ export default function ProviderDashboardPage() {
     }
   }
 
+
   async function addLeave(e: React.FormEvent) {
     e.preventDefault();
     if (!leaveDate) return;
@@ -158,6 +227,7 @@ export default function ProviderDashboardPage() {
     }
   }
 
+
   async function removeLeave(id: string) {
     try {
       await api().request(`/providers/me/leaves/${id}`, "DELETE");
@@ -166,6 +236,7 @@ export default function ProviderDashboardPage() {
       setMsg({ text: (err as Error).message, kind: "err" });
     }
   }
+
 
   async function savePricing(e: React.FormEvent) {
     e.preventDefault();
@@ -183,6 +254,7 @@ export default function ProviderDashboardPage() {
       setMsg({ text: (err as Error).message, kind: "err" });
     }
   }
+
 
   if (loading) return <div className="card">Loading Provider Hub…</div>;
 
@@ -384,6 +456,138 @@ export default function ProviderDashboardPage() {
           ))}
           <button type="submit" className="btn" style={{ width: "fit-content" }}>Save Pricing</button>
         </form>
+      </section>
+
+      {/* Digital Skill Card & Credentials */}
+      <section className="card" style={{ display: "grid", gap: 16 }}>
+        <div>
+          <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>My Verified Skill Card</h2>
+          <p style={{ margin: 0, fontSize: 13.5, color: "#64748b" }}>
+            Upgrade your card tier by adding prior work photos or verified diplomas/certificates.
+          </p>
+        </div>
+
+        <SkillCard provider={profile} showShare={profile.verificationStatus === "APPROVED"} />
+
+        <form onSubmit={saveSkillCard} style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <label className="field-label">Skill Headline</label>
+            <input
+              className="input"
+              placeholder="e.g. Certified Split AC & Inverter Technician"
+              value={skillHeadline}
+              onChange={(e) => setSkillHeadline(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="field-label">Years of Experience</label>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={60}
+              style={{ width: 130 }}
+              value={experienceYears}
+              onChange={(e) => setExperienceYears(Number(e.target.value))}
+            />
+          </div>
+          <button type="submit" className="btn btn-outline btn-sm">Update Card Info</button>
+        </form>
+
+        <form onSubmit={submitCredential} style={{ borderTop: "1px solid var(--border)", paddingTop: 14, display: "grid", gap: 10 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>Add Prior Work, Diploma or Certificate</h3>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <select className="select" style={{ width: 170 }} value={credType} onChange={(e) => setCredType(e.target.value as never)}>
+              <option value="PRIOR_WORK">Prior Work Sample</option>
+              <option value="CERTIFICATE">Certificate</option>
+              <option value="DIPLOMA">Diploma / ITI</option>
+              <option value="DEGREE">Degree</option>
+              <option value="LICENSE">Trade License</option>
+            </select>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 200 }}
+              required
+              placeholder="Title (e.g. ITI Electrician / Daikin AC Install)"
+              value={credTitle}
+              onChange={(e) => setCredTitle(e.target.value)}
+            />
+            <input
+              className="input"
+              style={{ width: 180 }}
+              placeholder="Issuer / Client (optional)"
+              value={credIssuer}
+              onChange={(e) => setCredIssuer(e.target.value)}
+            />
+            <input
+              className="input"
+              type="number"
+              style={{ width: 100 }}
+              placeholder="Year"
+              value={credYear}
+              onChange={(e) => setCredYear(e.target.value)}
+            />
+          </div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder="Short description of work or credential (optional)"
+              value={credDesc}
+              onChange={(e) => setCredDesc(e.target.value)}
+            />
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              onChange={(e) => setCredFile(e.target.files?.[0] ?? null)}
+            />
+            <button type="submit" className="btn btn-sm">+ Submit for Verification</button>
+          </div>
+        </form>
+
+        {(profile.credentials ?? []).length > 0 && (
+          <div style={{ display: "grid", gap: 8 }}>
+            <h3 style={{ margin: 0, fontSize: 15 }}>Submitted Credentials ({profile.credentials?.length})</h3>
+            {(profile.credentials ?? []).map((c) => (
+              <div
+                key={c.id}
+                style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: 10,
+                  padding: "10px 12px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <strong>{c.title}</strong>{" "}
+                  <span className="pill pill-blue" style={{ fontSize: 11 }}>{c.type.replace("_", " ")}</span>{" "}
+                  <span className={`pill ${c.status === "APPROVED" ? "pill-green" : c.status === "REJECTED" ? "pill-red" : "pill-yellow"}`} style={{ fontSize: 11 }}>
+                    {c.status}
+                  </span>
+                  {(c.issuer || c.year) && (
+                    <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 2 }}>
+                      {[c.issuer, c.year].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  {c.documentUrl && (
+                    <a href={`${API_FILES}${c.documentUrl}`} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                      View Proof
+                    </a>
+                  )}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => deleteCredential(c.id)}>
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

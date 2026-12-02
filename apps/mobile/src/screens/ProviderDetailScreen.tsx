@@ -165,6 +165,47 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
         ) : null}
       </View>
 
+      <View style={[styles.card, { borderColor: "#93c5fd", backgroundColor: "#f8fafc" }]}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={styles.sectionTitle}>🪪 Verified Skill Card</Text>
+          <Text style={{ fontSize: 12, fontWeight: "700", color: "#1d4ed8" }}>
+            {detail.skillTier === "CERTIFIED_PRO"
+              ? "★ Certified Pro"
+              : detail.skillTier === "WORK_VERIFIED"
+                ? "✓ Work Verified"
+                : "ID Verified"}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+          Card ID: {detail.skillCardNumber || `MD-PRO-${detail.id.slice(-6).toUpperCase()}`} · {detail.experienceYears ?? 0}+ yrs exp
+        </Text>
+        {detail.skillHeadline ? (
+          <Text style={{ fontSize: 13.5, fontWeight: "600", color: "#0f172a", marginTop: 4 }}>
+            {detail.skillHeadline}
+          </Text>
+        ) : null}
+        {(detail.credentials ?? []).length > 0 ? (
+          <View style={{ marginTop: 8, gap: 6 }}>
+            {(detail.credentials ?? []).map((c) => (
+              <View key={c.id} style={{ padding: 8, borderRadius: 8, backgroundColor: "#fff", borderWidth: 1, borderColor: "#e2e8f0" }}>
+                <Text style={{ fontWeight: "700", fontSize: 13, color: "#0f172a" }}>
+                  {c.type === "PRIOR_WORK" ? "🛠️" : "🎓"} {c.title} ({c.type.replace("_", " ")})
+                </Text>
+                {(c.issuer || c.year) ? (
+                  <Text style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                    {[c.issuer, c.year].filter(Boolean).join(" · ")}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={{ fontSize: 12.5, color: "#64748b", marginTop: 6 }}>
+            Government ID &amp; KYC verified by MyDistrict.
+          </Text>
+        )}
+      </View>
+
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Book a Service</Text>
         <Text style={styles.label}>Select Service</Text>

@@ -58,6 +58,26 @@ enum IdType {
   OTHER
 }
 
+enum SkillTier {
+  BASIC
+  WORK_VERIFIED
+  CERTIFIED_PRO
+}
+
+enum CredentialType {
+  DEGREE
+  DIPLOMA
+  CERTIFICATE
+  LICENSE
+  PRIOR_WORK
+}
+
+enum CredentialStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model User {
   id            String     @id @default(cuid())
   phone         String     @unique
@@ -159,11 +179,36 @@ model ProviderProfile {
   isAvailable       Boolean            @default(true)
   workStartHour     Int                @default(9)
   workEndHour       Int                @default(19)
+  skillCardNumber   String?            @unique
+  experienceYears   Int                @default(0)
+  skillHeadline     String?
+  skillTier         SkillTier          @default(BASIC)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
-  services ProviderService[]
-  leaves   ProviderLeave[]
+  services    ProviderService[]
+  leaves      ProviderLeave[]
+  credentials ProviderCredential[]
+}
+
+model ProviderCredential {
+  id           String           @id @default(cuid())
+  providerId   String
+  provider     ProviderProfile  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  type         CredentialType
+  title        String
+  issuer       String?
+  year         Int?
+  description  String?
+  documentUrl  String?
+  status       CredentialStatus @default(PENDING)
+  reviewNote   String?
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([providerId, status])
 }
 
 model ProviderLeave {

@@ -85,10 +85,14 @@ export function SiteHeader() {
   const navItems = [
     { href: "/", label: "Home" },
     { href: "/providers", label: "Services" },
-    { href: "/bookings", label: "My Bookings" },
-    user?.role === "PROVIDER"
-      ? { href: "/provider-dashboard", label: "Provider Hub" }
-      : { href: "/become-provider", label: "Become Provider" },
+    ...(user
+      ? [
+          { href: "/bookings", label: "My Bookings" },
+          user.role === "PROVIDER"
+            ? { href: "/provider-dashboard", label: "Provider Hub" }
+            : { href: "/become-provider", label: "Become Provider" },
+        ]
+      : []),
     { href: "/help", label: "Help" },
   ];
 

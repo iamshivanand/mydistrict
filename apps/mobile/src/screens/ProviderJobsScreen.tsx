@@ -8,7 +8,7 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
-import { api } from "../api";
+import { api, type SkillCredential } from "../api";
 
 interface ProviderLeave {
   id: string;
@@ -22,7 +22,12 @@ interface ProviderProfile {
   verificationStatus: string;
   isAvailable?: boolean;
   avgRating?: number;
+  skillCardNumber?: string | null;
+  skillTier?: string;
+  skillHeadline?: string | null;
+  experienceYears?: number;
   leaves?: ProviderLeave[];
+  credentials?: SkillCredential[];
 }
 
 interface ProviderJob {
@@ -48,6 +53,9 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const [otpMap, setOtpMap] = useState<Record<string, string>>({});
   const [finalMap, setFinalMap] = useState<Record<string, string>>({});
   const [noteMap, setNoteMap] = useState<Record<string, string>>({});
+  const [credType, setCredType] = useState<"PRIOR_WORK" | "CERTIFICATE" | "DIPLOMA">("PRIOR_WORK");
+  const [credTitle, setCredTitle] = useState("");
+  const [credIssuer, setCredIssuer] = useState("");
 
   async function loadAll() {
     setLoading(true);
@@ -120,6 +128,23 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
     }
   }
 
+  async function addCredential() {
+    if (!credTitle.trim()) return;
+    try {
+      await api.post("/providers/me/credentials", {
+        type: credType,
+        title: credTitle.trim(),
+        ...(credIssuer.trim() ? { issuer: credIssuer.trim() } : {}),
+      });
+      setCredTitle("");
+      setCredIssuer("");
+      setMsg("Credential submitted for admin verification.");
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
   if (loading) {
     return <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 36 }} />;
   }
@@ -169,6 +194,48 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             <Text style={styles.statLbl}>Total Jobs</Text>
           </View>
         </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>
+          🪪 My Skill Card ({profile.skillTier === "CERTIFIED_PRO" ? "Certified Pro" : profile.skillTier === "WORK_VERIFIED" ? "Work Verified" : "ID Verified"})
+        </Text>
+        <Text style={styles.sub}>
+          Card ID: {profile.skillCardNumber || `MD-PRO-${profile.id.slice(-6).toUpperCase()}`}
+        </Text>
+        <View style={{ flexDirection: "row", gap: 6, marginTop: 8, marginBottom: 8 }}>
+          {(["PRIOR_WORK", "CERTIFICATE", "DIPLOMA"] as const).map((t) => (
+            <TouchableOpacity
+              key={t}
+              onPress={() => setCredType(t)}
+              style={[styles.secondaryBtn, credType === t && { backgroundColor: "#2563eb" }]}
+            >
+              <Text style={[styles.secondaryText, credType === t && { color: "#fff" }]}>
+                {t.replace("_", " ")}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TextInput
+          style={styles.input}
+          value={credTitle}
+          onChangeText={setCredTitle}
+          placeholder="Title (e.g. ITI Diploma / Split AC Install)"
+        />
+        <TextInput
+          style={styles.input}
+          value={credIssuer}
+          onChangeText={setCredIssuer}
+          placeholder="Issuer / Client (optional)"
+        />
+        <TouchableOpacity style={styles.btn} onPress={addCredential}>
+          <Text style={styles.btnText}>+ Submit Skill Proof</Text>
+        </TouchableOpacity>
+        {(profile.credentials ?? []).map((c) => (
+          <Text key={c.id} style={{ fontSize: 12.5, color: "#334155", marginTop: 6 }}>
+            • {c.title} ({c.type}) — {c.status}
+          </Text>
+        ))}
       </View>
 
       <View style={styles.card}>
