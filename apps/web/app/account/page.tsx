@@ -1,0 +1,247 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { api, clearAuthTokens, getStoredToken } from "../../lib/api";
+
+interface SavedAddr {
+  id: string;
+  label: string;
+  addressText: string;
+  pincode?: string | null;
+}
+
+interface AccountUser {
+  id: string;
+  phone: string;
+  name?: string | null;
+  role: string;
+  status: string;
+  providerProfile?: {
+    id: string;
+    displayName: string;
+    verificationStatus: string;
+    rejectionReason?: string | null;
+    district?: { name: string };
+  } | null;
+}
+
+const KYC_PILL: Record<string, string> = {
+  APPROVED: "pill-green",
+  PENDING: "pill-yellow",
+  REJECTED: "pill-red",
+  SUSPENDED: "pill-red",
+};
+
+export default function AccountPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<AccountUser | null>(null);
+  const [addresses, setAddresses] = useState<SavedAddr[]>([]);
+  const [name, setName] = useState("");
+  const [addrForm, setAddrForm] = useState({ label: "Home", addressText: "", pincode: "" });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; kind: "ok" | "err" } | null>(null);
+
+  async function loadAll() {
+    try {
+      const [meRes, addrRes] = await Promise.all([
+        api().get<{ user: AccountUser }>("/auth/me"),
+        api().get<{ addresses: SavedAddr[] }>("/auth/addresses").catch(() => ({ addresses: [] })),
+      ]);
+      setUser(meRes.user);
+      setName(meRes.user?.name ?? "");
+      setAddresses(addrRes.addresses ?? []);
+    } catch {
+      router.replace("/login?next=/account");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!getStoredToken()) {
+      router.replace("/login?next=/account");
+      return;
+    }
+    loadAll();
+  }, [router]);
+
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await api().patch<{ user: AccountUser }>("/auth/me", { name });
+      setUser((prev) => (prev ? { ...prev, name: res.user.name } : prev));
+      window.dispatchEvent(new Event("md-auth-change"));
+      setMsg({ text: "Profile updated.", kind: "ok" });
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addAddress(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await api().post("/auth/addresses", addrForm);
+      setAddrForm({ label: "Home", addressText: "", pincode: "" });
+      setMsg({ text: "Address saved.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function removeAddress(id: string) {
+    try {
+      await api().request(`/auth/addresses/${id}`, "DELETE");
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  function logout() {
+    clearAuthTokens();
+    router.push("/");
+  }
+
+  if (loading) return <div className="card">Loading your account…</div>;
+  if (!user) return null;
+
+  return (
+    <div style={{ display: "grid", gap: 20, maxWidth: 760, margin: "0 auto" }}>
+      <div className="card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <span className="pill pill-blue">{user.role}</span>
+            <h1 style={{ margin: "8px 0 4px", fontSize: 24 }}>{user.name || "MyDistrict Member"}</h1>
+            <p style={{ margin: 0, color: "#64748b", fontSize: 14 }}>+91 {user.phone}</p>
+          </div>
+          <button type="button" className="btn btn-outline" onClick={logout}>
+            Sign Out
+          </button>
+        </div>
+
+        <form onSubmit={saveProfile} style={{ display: "grid", gap: 12, marginTop: 20, maxWidth: 420 }}>
+          <div>
+            <label className="field-label">Display Name</label>
+            <input
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Enter your full name"
+              minLength={2}
+              maxLength={80}
+              required
+            />
+          </div>
+          <button type="submit" className="btn" disabled={saving}>
+            {saving ? "Saving…" : "Save Name"}
+          </button>
+        </form>
+        {msg && (
+          <div className={`alert ${msg.kind === "err" ? "alert-err" : "alert-ok"}`}>{msg.text}</div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ margin: "0 0 12px" }}>Saved Addresses</h3>
+        {addresses.length > 0 && (
+          <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+            {addresses.map((a) => (
+              <div
+                key={a.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: 10,
+                  border: "1px solid var(--border)",
+                  borderRadius: 10,
+                }}
+              >
+                <div>
+                  <strong>{a.label}</strong>
+                  <div style={{ fontSize: 13, color: "#64748b" }}>
+                    {a.addressText}{a.pincode ? ` (${a.pincode})` : ""}
+                  </div>
+                </div>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => removeAddress(a.id)}>
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <form onSubmit={addAddress} style={{ display: "grid", gap: 10, maxWidth: 520 }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              className="input"
+              style={{ maxWidth: 130 }}
+              placeholder="Label (Home)"
+              value={addrForm.label}
+              onChange={(e) => setAddrForm({ ...addrForm, label: e.target.value })}
+              required
+            />
+            <input
+              className="input"
+              style={{ maxWidth: 130 }}
+              placeholder="Pincode"
+              value={addrForm.pincode}
+              onChange={(e) => setAddrForm({ ...addrForm, pincode: e.target.value })}
+            />
+          </div>
+          <input
+            className="input"
+            placeholder="Full street address & landmark"
+            value={addrForm.addressText}
+            onChange={(e) => setAddrForm({ ...addrForm, addressText: e.target.value })}
+            required
+          />
+          <button type="submit" className="btn btn-outline" style={{ width: "fit-content" }}>
+            + Add Saved Address
+          </button>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3 style={{ margin: "0 0 8px" }}>Service Provider Status</h3>
+        {user.providerProfile ? (
+          <div style={{ display: "grid", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <strong>{user.providerProfile.displayName}</strong>
+              <span className={`pill ${KYC_PILL[user.providerProfile.verificationStatus] ?? "pill-blue"}`}>
+                {user.providerProfile.verificationStatus}
+              </span>
+              {user.providerProfile.district?.name && (
+                <span style={{ color: "#64748b", fontSize: 13 }}>
+                  · {user.providerProfile.district.name}
+                </span>
+              )}
+            </div>
+            {user.providerProfile.rejectionReason && (
+              <div className="alert alert-err">
+                Review note: {user.providerProfile.rejectionReason}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+              <a href="/provider-dashboard" className="btn">Open Provider Hub →</a>
+              <a href="/become-provider" className="btn btn-outline">Update KYC Details</a>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <p style={{ margin: "0 0 12px", color: "#64748b", fontSize: 14 }}>
+              Want to offer plumbing, electrical, or home services on MyDistrict? Complete KYC verification to start receiving bookings.
+            </p>
+            <a href="/become-provider" className="btn">Become a Verified Provider →</a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -14,15 +14,15 @@
     "dev:api": "npm run dev -w services/api",
     "dev:web": "npm run dev -w apps/web",
     "dev:admin": "npm run dev -w apps/admin",
-    "build": "npm run build -ws",
-    "typecheck": "npm run typecheck -w services/api -w apps/web -w apps/admin",
+    "build:packages": "npm run build -w packages/shared-types -w packages/api-client",
+    "build": "npm run build -w packages/shared-types -w packages/api-client -w services/api -w apps/web -w apps/admin",
+    "typecheck": "npm run build:packages && npm run typecheck -w packages/shared-types -w packages/api-client -w services/api -w apps/web -w apps/admin && tsc -p apps/mobile/tsconfig.json --noEmit",
+    "lint": "npm run lint --workspaces --if-present && node -e \"const fs=require('fs'),path=require('path');const ws=['apps/web','apps/admin','apps/mobile','services/api','packages/shared-types','packages/api-client'];for(const w of ws){for(const f of ['package.json','tsconfig.json']){const p=path.join(w,f);if(fs.existsSync(p))JSON.parse(fs.readFileSync(p,'utf8'));}}function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name==='node_modules'||e.name==='.next'||e.name==='dist'||e.name==='.expo')continue;const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(/\\.(ts|tsx|js|jsx|json)$/.test(e.name)){const t=fs.readFileSync(p,'utf8');if(/^(<<<<<<<|=======|>>>>>>>)/m.test(t))throw new Error('Conflict marker in '+p);}}}for(const r of ['packages','services/api/src','apps/web','apps/admin','apps/mobile'])if(fs.existsSync(r))walk(r);console.log('Static lint OK');\"",
+    "test": "npm run build:packages && npm run test --workspaces --if-present",
     "db:migrate": "npm run db:migrate -w services/api",
     "db:seed": "npm run db:seed -w services/api",
     "docker:up": "docker compose -f infra/docker-compose.yml up --build",
     "docker:down": "docker compose -f infra/docker-compose.yml down"
-  },
-  "dependencies": {
-    "@next/swc-win32-x64-msvc": "^16.4.0"
   },
   "devDependencies": {
     "@expo/cli": "^0.18.31"

@@ -1,0 +1,420 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import * as shared from "../src/index";
+import type {
+  Role,
+  UserStatus,
+  VerificationStatus,
+  BookingStatus,
+  PaymentMode,
+  PaymentStatus,
+  IdType,
+  ApiErrorResponse,
+  PaginatedResponse,
+  PublicProviderDTO,
+  ProviderDetailPublicDTO,
+  AuthTokensResponse,
+  BookingDTO,
+  ReviewDTO,
+  AdminDashboardDTO,
+} from "../src/index";
+
+const CUID_1 = "ckx123456000001abcd123456";
+const CUID_2 = "ckx123456000002abcd123456";
+const CUID_3 = "ckx123456000003abcd123456";
+
+describe("@mydistrict/shared-types — Enums & Backwards Compatibility", () => {
+  it("exports all 7 Prisma-aligned enum schemas and TS types", () => {
+    const role: Role = "SUPER_ADMIN";
+    const userStatus: UserStatus = "SUSPENDED";
+    const verificationStatus: VerificationStatus = "APPROVED";
+    const bookingStatus: BookingStatus = "IN_PROGRESS";
+    const paymentMode: PaymentMode = "ONLINE";
+    const paymentStatus: PaymentStatus = "CASH_COLLECTED";
+    const idType: IdType = "AADHAAR";
+
+    assert.equal(shared.RoleSchema.parse(role), "SUPER_ADMIN");
+    assert.equal(shared.UserStatusSchema.parse(userStatus), "SUSPENDED");
+    assert.equal(shared.VerificationStatusSchema.parse(verificationStatus), "APPROVED");
+    assert.equal(shared.BookingStatusSchema.parse(bookingStatus), "IN_PROGRESS");
+    assert.equal(shared.PaymentModeSchema.parse(paymentMode), "ONLINE");
+    assert.equal(shared.PaymentStatusSchema.parse(paymentStatus), "CASH_COLLECTED");
+    assert.equal(shared.IdTypeSchema.parse(idType), "AADHAAR");
+  });
+
+  it("preserves all legacy request schemas consumed by services/api", () => {
+    assert.ok(shared.SendOtpSchema.parse({ phone: "9876543210" }));
+    assert.ok(shared.VerifyOtpSchema.parse({ phone: "9876543210", otp: "123456", name: "Asha" }));
+    assert.ok(shared.CreateCategorySchema.parse({ name: "Plumbing", slug: "plumbing" }));
+    assert.ok(shared.CreateServiceSchema.parse({ name: "Tap Repair", categoryId: CUID_1, basePrice: 299 }));
+    assert.ok(shared.CreateDistrictSchema.parse({ name: "Jaipur", state: "Rajasthan", slug: "jaipur" }));
+    assert.ok(shared.CreatePincodeSchema.parse({ code: "302001", districtId: CUID_1 }));
+    assert.ok(
+      shared.CreateBookingSchema.parse({
+        providerId: CUID_1,
+        serviceId: CUID_2,
+        scheduledAt: "2026-12-01T10:00:00.000Z",
+        addressText: "12 MG Road, Jaipur",
+        paymentMode: "ONLINE",
+      })
+    );
+    assert.ok(shared.ReviewSchema.parse({ rating: 5, comment: "Prompt work" }));
+    assert.ok(shared.ReviewProviderSchema.parse({ action: "APPROVE" }));
+    assert.ok(shared.BlockUserSchema.parse({ reason: "Fraudulent activity" }));
+  });
+});
+
+describe("@mydistrict/shared-types — OnboardProviderSchema Edge Cases", () => {
+  const basePayload = {
+    displayName: "Ramesh Electric",
+    addressLine: "42 Station Road, Jaipur",
+    pincode: "302001",
+    districtId: CUID_1,
+    idType: "AADHAAR" as const,
+    serviceIds: [CUID_2],
+    consentAccepted: true as const,
+  };
+
+  it("preprocesses empty and whitespace-only idNumber/bio/bankUpiId to undefined", () => {
+    const res = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      idNumber: "",
+      bio: "   ",
+      bankUpiId: "",
+    });
+    assert.equal(res.idNumber, undefined);
+    assert.equal(res.bio, undefined);
+    assert.equal(res.bankUpiId, undefined);
+
+    const wsOnly = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      idNumber: "   \t ",
+    });
+    assert.equal(wsOnly.idNumber, undefined);
+  });
+
+  it("enforces min(4) on non-empty idNumber while accepting valid >=4 char values", () => {
+    const tooShort = shared.OnboardProviderSchema.safeParse({
+      ...basePayload,
+      idNumber: "abc",
+    });
+    assert.equal(tooShort.success, false);
+
+    const valid = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      idNumber: "1234",
+    });
+    assert.equal(valid.idNumber, "1234");
+  });
+
+  it("preserves numeric 0 and string '0' for lat/lng and rejects out-of-range coordinates", () => {
+    const numZero = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      lat: 0,
+      lng: 0,
+    });
+    assert.equal(numZero.lat, 0);
+    assert.equal(numZero.lng, 0);
+
+    const strZero = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      lat: "0",
+      lng: "0",
+    });
+    assert.equal(strZero.lat, 0);
+    assert.equal(strZero.lng, 0);
+
+    const invalidLat = shared.OnboardProviderSchema.safeParse({
+      ...basePayload,
+      lat: 91,
+    });
+    assert.equal(invalidLat.success, false);
+
+    const invalidTextLat = shared.OnboardProviderSchema.safeParse({
+      ...basePayload,
+      lat: "not-a-number",
+    });
+    assert.equal(invalidTextLat.success, false);
+  });
+
+  it("coerces string 'true'/'false' for consentAccepted and showLocation", () => {
+    const coerced = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      consentAccepted: "true",
+      showLocation: "true",
+    });
+    assert.equal(coerced.consentAccepted, true);
+    assert.equal(coerced.showLocation, true);
+
+    const rejectedFalse = shared.OnboardProviderSchema.safeParse({
+      ...basePayload,
+      consentAccepted: false,
+    });
+    assert.equal(rejectedFalse.success, false);
+
+    const rejectedStringFalse = shared.OnboardProviderSchema.safeParse({
+      ...basePayload,
+      consentAccepted: "false",
+    });
+    assert.equal(rejectedStringFalse.success, false);
+  });
+
+  it("wraps single string serviceIds into an array and deduplicates serviceIds", () => {
+    const single = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      serviceIds: CUID_2,
+    });
+    assert.deepEqual(single.serviceIds, [CUID_2]);
+
+    const deduped = shared.OnboardProviderSchema.parse({
+      ...basePayload,
+      serviceIds: [CUID_2, CUID_3, CUID_2],
+    });
+    assert.deepEqual(deduped.serviceIds, [CUID_2, CUID_3]);
+  });
+});
+
+describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Schemas", () => {
+  it("exports and validates all F02 request, query, and param schemas", () => {
+    assert.equal(typeof shared.RefreshTokenSchema?.parse, "function");
+    assert.deepEqual(shared.RefreshTokenSchema.parse({ refreshToken: "rt-123" }), {
+      refreshToken: "rt-123",
+    });
+    assert.equal(shared.RefreshTokenSchema.safeParse({ refreshToken: "" }).success, false);
+
+    assert.equal(typeof shared.IdParamSchema?.parse, "function");
+    assert.deepEqual(shared.IdParamSchema.parse({ id: CUID_1 }), { id: CUID_1 });
+    assert.equal(shared.IdParamSchema.safeParse({ id: "bad-id" }).success, false);
+
+    assert.equal(typeof shared.UpdateServiceSchema?.parse, "function");
+    assert.deepEqual(shared.UpdateServiceSchema.parse({ basePrice: 450, active: false }), {
+      basePrice: 450,
+      active: false,
+    });
+    assert.equal(shared.UpdateServiceSchema.safeParse({}).success, false);
+    assert.equal(shared.UpdateServiceSchema.safeParse({ name: undefined }).success, false);
+    assert.equal(
+      shared.UpdateServiceSchema.safeParse({ basePrice: undefined, active: undefined }).success,
+      false
+    );
+
+    assert.equal(typeof shared.ServiceQuerySchema?.parse, "function");
+    assert.deepEqual(shared.ServiceQuerySchema.parse({ categoryId: "", q: "  tap " }), {
+      categoryId: undefined,
+      q: "tap",
+    });
+
+    assert.equal(typeof shared.ProviderQuerySchema?.parse, "function");
+    assert.deepEqual(
+      shared.ProviderQuerySchema.parse({
+        serviceId: CUID_1,
+        pincode: "302001",
+        minRating: "4.5",
+        q: "",
+      }),
+      {
+        serviceId: CUID_1,
+        pincode: "302001",
+        minRating: 4.5,
+        q: undefined,
+      }
+    );
+
+    assert.equal(typeof shared.UpdatePricingSchema?.parse, "function");
+    assert.ok(
+      shared.UpdatePricingSchema.parse({
+        items: [{ serviceId: CUID_1, price: 500, active: true }],
+      })
+    );
+    assert.equal(shared.UpdatePricingSchema.safeParse({ items: [] }).success, false);
+
+    assert.equal(typeof shared.BookingsQuerySchema?.parse, "function");
+    assert.deepEqual(shared.BookingsQuerySchema.parse({}), { as: "consumer" });
+    assert.deepEqual(shared.BookingsQuerySchema.parse({ as: "provider", status: "CONFIRMED" }), {
+      as: "provider",
+      status: "CONFIRMED",
+    });
+
+    assert.equal(typeof shared.UpdateBookingStatusSchema?.parse, "function");
+    assert.equal(
+      shared.UpdateBookingStatusSchema.safeParse({ status: "COMPLETED" }).success,
+      false
+    );
+    assert.ok(
+      shared.UpdateBookingStatusSchema.parse({
+        status: "COMPLETED",
+        otp: "123456",
+        priceFinal: 550,
+      })
+    );
+
+    assert.equal(typeof shared.RazorpayOrderSchema?.parse, "function");
+    assert.deepEqual(shared.RazorpayOrderSchema.parse({ bookingId: CUID_1 }), {
+      bookingId: CUID_1,
+    });
+
+    assert.equal(typeof shared.RazorpayVerifySchema?.parse, "function");
+    assert.ok(
+      shared.RazorpayVerifySchema.parse({
+        bookingId: CUID_1,
+        razorpay_payment_id: "pay_123",
+        razorpay_signature: "sig_abc",
+      })
+    );
+
+    assert.equal(typeof shared.AdminProvidersQuerySchema?.parse, "function");
+    assert.deepEqual(shared.AdminProvidersQuerySchema.parse({ status: "" }), { status: undefined });
+
+    assert.equal(typeof shared.AdminUsersQuerySchema?.parse, "function");
+    assert.deepEqual(shared.AdminUsersQuerySchema.parse({ q: "9876", role: "PROVIDER" }), {
+      q: "9876",
+      role: "PROVIDER",
+    });
+
+    assert.equal(typeof shared.AdminBookingsQuerySchema?.parse, "function");
+    assert.deepEqual(shared.AdminBookingsQuerySchema.parse({ status: "REQUESTED" }), {
+      status: "REQUESTED",
+    });
+
+    assert.equal(typeof shared.AdminAuditLogsQuerySchema?.parse, "function");
+    assert.deepEqual(shared.AdminAuditLogsQuerySchema.parse({ limit: "25" }), {
+      limit: 25,
+    });
+    assert.equal(shared.AdminAuditLogsQuerySchema.parse({ limit: "" }).limit, undefined);
+    assert.equal(shared.AdminAuditLogsQuerySchema.safeParse({ limit: true }).success, false);
+
+    assert.equal(typeof shared.PaginationQuerySchema?.parse, "function");
+    assert.deepEqual(shared.PaginationQuerySchema.parse({ page: "", limit: "" }), {
+      page: 1,
+      limit: 20,
+    });
+    assert.equal(shared.PaginationQuerySchema.safeParse({ page: true }).success, false);
+    assert.equal(shared.PaginationQuerySchema.safeParse({ limit: false }).success, false);
+  });
+
+  it("defaults showLocation: '' to false while still rejecting consentAccepted: ''", () => {
+    const parsed = shared.OnboardProviderSchema.parse({
+      displayName: "Ramesh Electric",
+      addressLine: "42 Station Road, Jaipur",
+      pincode: "302001",
+      districtId: CUID_1,
+      idType: "AADHAAR",
+      serviceIds: [CUID_2],
+      showLocation: "",
+      consentAccepted: true,
+    });
+    assert.equal(parsed.showLocation, false);
+
+    const emptyConsent = shared.OnboardProviderSchema.safeParse({
+      displayName: "Ramesh Electric",
+      addressLine: "42 Station Road, Jaipur",
+      pincode: "302001",
+      districtId: CUID_1,
+      idType: "AADHAAR",
+      serviceIds: [CUID_2],
+      consentAccepted: "",
+    });
+    assert.equal(emptyConsent.success, false);
+  });
+
+  it("validates ApiErrorResponseSchema and DTO/PaginatedResponse shapes", () => {
+    assert.equal(typeof shared.ApiErrorResponseSchema?.parse, "function");
+    const errPayload: ApiErrorResponse = shared.ApiErrorResponseSchema.parse({
+      error: "Validation failed",
+      code: "VALIDATION_ERROR",
+      details: {
+        fieldErrors: { idNumber: ["String must contain at least 4 character(s)"] },
+        formErrors: [],
+      },
+    });
+    assert.equal(errPayload.code, "VALIDATION_ERROR");
+
+    assert.equal(typeof shared.PublicProviderDTOSchema?.parse, "function");
+    const publicProvider: PublicProviderDTO = shared.PublicProviderDTOSchema.parse({
+      id: CUID_1,
+      userId: CUID_2,
+      displayName: "Ramesh Electric",
+      bio: null,
+      pincodeCode: "302001",
+      districtId: CUID_3,
+      lat: null,
+      lng: null,
+      showLocation: false,
+      verificationStatus: "APPROVED",
+      avgRating: 4.8,
+      totalReviews: 12,
+      services: [],
+    });
+    assert.equal("idNumber" in publicProvider, false);
+    assert.equal("bankUpiId" in publicProvider, false);
+    assert.equal("selfieUrl" in publicProvider, false);
+
+    // Stripping KYC PII even if accidentally present in input object
+    const stripped = shared.PublicProviderDTOSchema.parse({
+      ...publicProvider,
+      idNumber: "SECRET-1234",
+      idFrontUrl: "/uploads/kyc/secret.png",
+      bankUpiId: "secret@upi",
+      selfieUrl: "/uploads/kyc/selfie.png",
+      addressLine: "Private Home",
+    });
+    assert.equal("idNumber" in stripped, false);
+    assert.equal("idFrontUrl" in stripped, false);
+    assert.equal("bankUpiId" in stripped, false);
+    assert.equal("selfieUrl" in stripped, false);
+    assert.equal("addressLine" in stripped, false);
+
+    const paginated: PaginatedResponse<PublicProviderDTO> = {
+      items: [publicProvider],
+      total: 1,
+      page: 1,
+      limit: 20,
+      totalPages: 1,
+    };
+    const paginatedSchema = shared.createPaginatedResponseSchema(shared.PublicProviderDTOSchema);
+    assert.equal(paginatedSchema.parse(paginated).total, 1);
+
+    // Type-level smoke verification for exported DTO types
+    const _tokens: AuthTokensResponse = {
+      user: {
+        id: CUID_1,
+        phone: "9876543210",
+        phoneVerified: true,
+        name: "Asha",
+        email: null,
+        avatarUrl: null,
+        role: "CONSUMER",
+        status: "ACTIVE",
+        createdAt: "2026-11-30T00:00:00.000Z",
+      },
+      accessToken: "at",
+      refreshToken: "rt",
+    };
+    const _detail: ProviderDetailPublicDTO = {
+      provider: publicProvider,
+      reviews: [] satisfies ReviewDTO[],
+    };
+    const _booking: BookingDTO = {
+      id: CUID_1,
+      consumerId: CUID_2,
+      providerId: CUID_3,
+      serviceId: CUID_1,
+      districtId: CUID_2,
+      scheduledAt: "2026-12-01T10:00:00.000Z",
+      addressText: "12 MG Road",
+      lat: null,
+      lng: null,
+      status: "REQUESTED",
+      paymentMode: "OFFLINE",
+      paymentStatus: "CASH_DUE",
+      razorpayOrderId: null,
+      priceQuoted: 299,
+      priceFinal: null,
+      createdAt: "2026-11-30T00:00:00.000Z",
+    };
+    const _dashboard: AdminDashboardDTO = {
+      kpis: { users: 10, pendingProviders: 2, bookings: 5, revenue: 1500 },
+    };
+    assert.ok(_tokens && _detail && _booking && _dashboard);
+  });
+});

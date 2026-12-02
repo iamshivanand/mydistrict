@@ -1,16 +1,52 @@
+import "./globals.css";
+import { SiteHeader } from "./components/SiteHeader";
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body style={{ fontFamily: "system-ui", margin: 0, background: "#f7f7f8" }}>
-        <header style={{ background: "#111827", color: "white", padding: "12px 20px", display: "flex", gap: 16, alignItems: "center" }}>
-          <strong>MyDistrict</strong>
-          <a href="/" style={{ color: "#c7d2fe" }}>Home</a>
-          <a href="/providers" style={{ color: "#c7d2fe" }}>Services</a>
-          <a href="/bookings" style={{ color: "#c7d2fe" }}>My Bookings</a>
-          <a href="/become-provider" style={{ color: "#c7d2fe" }}>Become Provider</a>
-          <a href="/login" style={{ color: "#c7d2fe", marginLeft: "auto" }}>Login</a>
-        </header>
-        <main style={{ maxWidth: 960, margin: "0 auto", padding: 20 }}>{children}</main>
+      <body>
+        <SiteHeader />
+        <main className="main-wrap">{children}</main>
+        <footer className="site-footer">
+          <div className="footer-grid">
+            <div>
+              <div className="brand" style={{ marginBottom: 8 }}>
+                <span className="brand-mark">M</span>
+                <span>MyDistrict</span>
+              </div>
+              <p style={{ margin: 0, maxWidth: 280, lineHeight: 1.6 }}>
+                Book KYC-verified plumbers, electricians, and local home professionals in your district with transparent pricing.
+              </p>
+            </div>
+            <div>
+              <h4>Marketplace</h4>
+              <div className="footer-links">
+                <a href="/providers">Browse Services</a>
+                <a href="/bookings">My Bookings</a>
+                <a href="/become-provider">Become a Provider</a>
+                <a href="/provider-dashboard">Provider Hub</a>
+              </div>
+            </div>
+            <div>
+              <h4>Company & Support</h4>
+              <div className="footer-links">
+                <a href="/about">About & How It Works</a>
+                <a href="/help">Help Center & FAQ</a>
+                <a href="/account">My Account</a>
+              </div>
+            </div>
+            <div>
+              <h4>Legal</h4>
+              <div className="footer-links">
+                <a href="/privacy">Privacy Policy</a>
+                <a href="/terms">Terms of Service</a>
+              </div>
+            </div>
+          </div>
+          <div className="footer-bottom">
+            © {new Date().getFullYear()} MyDistrict · Trusted Local Services Marketplace
+          </div>
+        </footer>
       </body>
     </html>
   );

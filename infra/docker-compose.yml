@@ -38,7 +38,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
-    command: npm run dev -w services/api
+    command: npm run dev
 
   web:
     build:
@@ -51,7 +51,7 @@ services:
       - "3000:3000"
     depends_on:
       - api
-    command: npm run dev -w apps/web
+    command: npm run dev
 
   admin:
     build:
@@ -64,7 +64,7 @@ services:
       - "3001:3001"
     depends_on:
       - api
-    command: npm run dev -w apps/admin
+    command: npm run dev
 
 volumes:
   pgdata:

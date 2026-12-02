@@ -10,3 +10,4 @@ build/
 uploads/
 pgdata/
 coverage/
+*.tsbuildinfo

@@ -78,6 +78,7 @@ model User {
   reviewsWritten  Review[] @relation("ReviewsWritten")
   reviewsReceived Review[] @relation("ReviewsReceived")
   auditActions    AuditLog[] @relation("AuditActor")
+  addresses       SavedAddress[]
 }
 
 model District {
@@ -155,10 +156,39 @@ model ProviderProfile {
   reviewedAt        DateTime?
   avgRating         Float              @default(0)
   totalReviews      Int                @default(0)
+  isAvailable       Boolean            @default(true)
+  workStartHour     Int                @default(9)
+  workEndHour       Int                @default(19)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
   services ProviderService[]
+  leaves   ProviderLeave[]
+}
+
+model ProviderLeave {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  date       String
+  reason     String?
+  createdAt  DateTime        @default(now())
+
+  @@unique([providerId, date])
+  @@index([providerId, date])
+}
+
+model SavedAddress {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label       String
+  addressText String
+  pincode     String?
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
 }
 
 model ProviderService {
@@ -195,6 +225,7 @@ model Booking {
   razorpayOrderId String?
   priceQuoted     Int
   priceFinal      Int?
+  priceNote       String?
   completionOtp   String
   cancelledBy     String?
   cancelReason    String?
@@ -242,12 +273,15 @@ model AuditLog {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
   channel   String
   title     String
   body      String
   payload   Json?
-  sent      Boolean  @default(false)
-  createdAt DateTime @default(now())
+  sent      Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }

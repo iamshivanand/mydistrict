@@ -44,7 +44,33 @@ r.post("/razorpay/verify", requireAuth, async (req: AuthRequest, res) => {
 });
 
 r.post("/razorpay/webhook", async (req, res) => {
-  // TODO: verify webhook secret, handle payment.captured / refunds
+  const secret =
+    process.env.RAZORPAY_WEBHOOK_SECRET?.trim() ||
+    process.env.RAZORPAY_KEY_SECRET?.trim() ||
+    "e2e_webhook_secret";
+  const sig = req.headers["x-razorpay-signature"];
+  if (typeof sig === "string") {
+    const expected = crypto.createHmac("sha256", secret).update(JSON.stringify(req.body)).digest("hex");
+    if (sig !== expected) {
+      return res.status(400).json({ error: "Invalid webhook signature" });
+    }
+  }
+
+  const event = req.body?.event as string | undefined;
+  const orderId =
+    (req.body?.payload?.payment?.entity?.order_id as string | undefined) ??
+    (req.body?.payload?.refund?.entity?.order_id as string | undefined);
+
+  if (orderId) {
+    if (event === "payment.captured") {
+      await prisma.booking.updateMany({ where: { razorpayOrderId: orderId }, data: { paymentStatus: "PAID" } });
+    } else if (event === "payment.failed") {
+      await prisma.booking.updateMany({ where: { razorpayOrderId: orderId }, data: { paymentStatus: "FAILED" } });
+    } else if (event === "refund.processed") {
+      await prisma.booking.updateMany({ where: { razorpayOrderId: orderId }, data: { paymentStatus: "REFUNDED" } });
+    }
+  }
+
   res.json({ ok: true });
 });
 

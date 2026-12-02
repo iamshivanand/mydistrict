@@ -10,10 +10,20 @@ const otp6 = () => Math.floor(100000 + Math.random() * 900000).toString();
 // Consumer creates booking
 r.post("/", requireAuth, validate(CreateBookingSchema), async (req: AuthRequest, res) => {
   const b = req.body as { providerId: string; serviceId: string; scheduledAt: string; addressText: string; lat?: number; lng?: number; paymentMode: "ONLINE" | "OFFLINE" };
-  const providerUser = await prisma.user.findUnique({ where: { id: b.providerId }, include: { providerProfile: true } });
+  const providerUser = await prisma.user.findUnique({
+    where: { id: b.providerId },
+    include: { providerProfile: { include: { leaves: true } } },
+  });
   if (!providerUser?.providerProfile || providerUser.providerProfile.verificationStatus !== "APPROVED")
     return res.status(400).json({ error: "Provider not available" });
   if (providerUser.status !== "ACTIVE") return res.status(400).json({ error: "Provider blocked" });
+  if (!providerUser.providerProfile.isAvailable) {
+    return res.status(400).json({ error: "Provider is currently not accepting new bookings" });
+  }
+  const reqDate = new Date(b.scheduledAt).toISOString().slice(0, 10);
+  if (providerUser.providerProfile.leaves.some((l) => l.date === reqDate)) {
+    return res.status(400).json({ error: `Provider is on leave on ${reqDate}` });
+  }
   const ps = await prisma.providerService.findUnique({
     where: { providerId_serviceId: { providerId: providerUser.providerProfile.id, serviceId: b.serviceId } },
   });
@@ -59,7 +69,12 @@ const TRANSITIONS: Record<string, string[]> = {
 };
 
 r.patch("/:id/status", requireAuth, async (req: AuthRequest, res) => {
-  const { status, otp, priceFinal } = req.body as { status: string; otp?: string; priceFinal?: number };
+  const { status, otp, priceFinal, priceNote } = req.body as {
+    status: string;
+    otp?: string;
+    priceFinal?: number;
+    priceNote?: string;
+  };
   const booking = await prisma.booking.findUnique({ where: { id: req.params.id } });
   if (!booking) return res.status(404).json({ error: "Booking not found" });
   const isProvider = booking.providerId === req.userId;
@@ -71,6 +86,15 @@ r.patch("/:id/status", requireAuth, async (req: AuthRequest, res) => {
     const updated = await prisma.booking.update({
       where: { id: booking.id },
       data: { status: "CANCELLED", cancelledBy: req.userId, cancelReason: (req.body as { reason?: string }).reason },
+    });
+    await prisma.notification.create({
+      data: {
+        userId: isConsumer ? booking.providerId : booking.consumerId,
+        channel: "IN_APP",
+        title: "Booking Cancelled",
+        body: `Booking ${booking.id.slice(0, 8)} was cancelled.`,
+        payload: { bookingId: booking.id },
+      },
     });
     return res.json({ booking: updated });
   }
@@ -85,13 +109,67 @@ r.patch("/:id/status", requireAuth, async (req: AuthRequest, res) => {
       where: { id: booking.id },
       data: {
         status: "COMPLETED",
-        ...(priceFinal ? { priceFinal } : {}),
+        ...(priceFinal !== undefined ? { priceFinal } : {}),
+        ...(priceNote ? { priceNote: priceNote.slice(0, 200) } : {}),
         paymentStatus: booking.paymentMode === "OFFLINE" ? "CASH_COLLECTED" : booking.paymentStatus,
+      },
+    });
+    await prisma.notification.create({
+      data: {
+        userId: booking.consumerId,
+        channel: "IN_APP",
+        title: "Service Completed",
+        body: `Your booking is complete. Total: ₹${updated.priceFinal ?? updated.priceQuoted}.`,
+        payload: { bookingId: booking.id },
       },
     });
     return res.json({ booking: updated });
   }
   const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: status as never } });
+  await prisma.notification.create({
+    data: {
+      userId: booking.consumerId,
+      channel: "IN_APP",
+      title: `Booking ${status === "CONFIRMED" ? "Confirmed" : "In Progress"}`,
+      body: `Provider updated your booking to ${status}.`,
+      payload: { bookingId: booking.id },
+    },
+  });
+  res.json({ booking: updated });
+});
+
+r.patch("/:id/reschedule", requireAuth, async (req: AuthRequest, res) => {
+  const booking = await prisma.booking.findUnique({ where: { id: req.params.id } });
+  if (!booking || booking.consumerId !== req.userId) return res.status(404).json({ error: "Booking not found" });
+  if (!["REQUESTED", "CONFIRMED"].includes(booking.status)) {
+    return res.status(400).json({ error: "Cannot reschedule at this stage" });
+  }
+  const scheduledAtRaw = req.body?.scheduledAt;
+  const nextDate = new Date(scheduledAtRaw);
+  if (!scheduledAtRaw || Number.isNaN(nextDate.getTime())) {
+    return res.status(400).json({ error: "Valid scheduledAt is required" });
+  }
+  const profile = await prisma.providerProfile.findUnique({
+    where: { userId: booking.providerId },
+    include: { leaves: true },
+  });
+  const dateStr = nextDate.toISOString().slice(0, 10);
+  if (profile && (!profile.isAvailable || profile.leaves.some((l) => l.date === dateStr))) {
+    return res.status(400).json({ error: `Provider is unavailable on ${dateStr}` });
+  }
+  const updated = await prisma.booking.update({
+    where: { id: booking.id },
+    data: { scheduledAt: nextDate },
+  });
+  await prisma.notification.create({
+    data: {
+      userId: booking.providerId,
+      channel: "IN_APP",
+      title: "Booking Rescheduled",
+      body: `Customer rescheduled booking to ${nextDate.toLocaleString()}.`,
+      payload: { bookingId: booking.id },
+    },
+  });
   res.json({ booking: updated });
 });
 

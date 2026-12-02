@@ -13,6 +13,7 @@ import providerRoutes from "./routes/providers";
 import bookingRoutes from "./routes/bookings";
 import paymentRoutes from "./routes/payments";
 import adminRoutes from "./routes/admin";
+import notificationRoutes from "./routes/notifications";
 
 const app = express();
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -34,6 +35,7 @@ app.use("/api/v1/providers", providerRoutes);
 app.use("/api/v1/bookings", bookingRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/admin", adminRoutes);
+app.use("/api/v1/notifications", notificationRoutes);
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error(err);

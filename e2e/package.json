@@ -1,0 +1,19 @@
+{
+  "name": "@mydistrict/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated opaque-box 4-tier E2E test suite for MyDistrict",
+  "scripts": {
+    "typecheck": "node ../node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
+    "build": "node ../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "check": "npm run build && node dist/runner.js --check",
+    "test": "npm run build && node dist/runner.js",
+    "test:tier1": "npm run build && node dist/runner.js --tier=1",
+    "test:tier2": "npm run build && node dist/runner.js --tier=2",
+    "test:tier3": "npm run build && node dist/runner.js --tier=3",
+    "test:tier4": "npm run build && node dist/runner.js --tier=4"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

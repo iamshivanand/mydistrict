@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
 const ACCESS = process.env.JWT_ACCESS_SECRET ?? "dev-access-secret-change-me-32chars-min";
@@ -7,10 +8,10 @@ const ADMIN = process.env.JWT_ADMIN_SECRET ?? "dev-admin-secret-change-me-32char
 export interface TokenPayload { sub: string; phone: string; role: string; kind: "access" | "refresh" | "admin"; }
 
 export function signAccess(p: Omit<TokenPayload, "kind">) {
-  return jwt.sign({ ...p, kind: "access" }, ACCESS, { expiresIn: "15m" });
+  return jwt.sign({ ...p, kind: "access", jti: crypto.randomUUID() }, ACCESS, { expiresIn: "15m" });
 }
 export function signRefresh(p: Omit<TokenPayload, "kind">) {
-  return jwt.sign({ ...p, kind: "refresh" }, REFRESH, { expiresIn: "30d" });
+  return jwt.sign({ ...p, kind: "refresh", jti: crypto.randomUUID() }, REFRESH, { expiresIn: "30d" });
 }
 export function signAdmin(p: Omit<TokenPayload, "kind">) {
   return jwt.sign({ ...p, kind: "admin" }, ADMIN, { expiresIn: "8h" });

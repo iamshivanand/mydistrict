@@ -7,6 +7,33 @@ import { kycUpload, publicFileUrl } from "../middleware/upload";
 
 const r = Router();
 
+const PUBLIC_PROVIDER_SELECT = {
+  id: true,
+  userId: true,
+  displayName: true,
+  bio: true,
+  districtId: true,
+  pincodeCode: true,
+  lat: true,
+  lng: true,
+  showLocation: true,
+  avgRating: true,
+  totalReviews: true,
+  isAvailable: true,
+  workStartHour: true,
+  workEndHour: true,
+  verificationStatus: true,
+  createdAt: true,
+  updatedAt: true,
+  district: true,
+  services: { where: { active: true }, include: { service: { include: { category: true } } } },
+  user: { select: { id: true, name: true } },
+} as const;
+
+function sanitizePublicProvider<T extends { showLocation: boolean; lat: number | null; lng: number | null }>(p: T): T {
+  return p.showLocation ? p : { ...p, lat: null, lng: null };
+}
+
 // Public provider discovery (APPROVED only)
 r.get("/", async (req, res) => {
   const { serviceId, districtId, pincode, minRating, q } = req.query as Record<string, string | undefined>;
@@ -19,32 +46,23 @@ r.get("/", async (req, res) => {
       ...(q ? { displayName: { contains: q, mode: "insensitive" } } : {}),
       ...(serviceId ? { services: { some: { serviceId, active: true } } } : {}),
     },
-    include: {
-      district: true,
-      services: { where: { active: true }, include: { service: { include: { category: true } } } },
-      user: { select: { id: true, name: true, phone: false } },
-    },
+    select: PUBLIC_PROVIDER_SELECT,
     take: 50,
     orderBy: [{ avgRating: "desc" }, { totalReviews: "desc" }],
   });
-  res.json({ providers });
+  res.json({ providers: providers.map(sanitizePublicProvider) });
 });
 
 r.get("/:id", async (req, res) => {
   const p = await prisma.providerProfile.findUnique({
     where: { id: req.params.id },
-    include: {
-      district: true,
-      services: { include: { service: { include: { category: true } } } },
-    },
+    select: PUBLIC_PROVIDER_SELECT,
   });
   if (!p || p.verificationStatus !== "APPROVED") return res.status(404).json({ error: "Provider not found" });
   const reviews = await prisma.review.findMany({
     where: { providerId: p.userId }, orderBy: { createdAt: "desc" }, take: 20,
   });
-  // Hide location unless provider opted in
-  const safe = p.showLocation ? p : { ...p, lat: null, lng: null };
-  res.json({ provider: safe, reviews });
+  res.json({ provider: sanitizePublicProvider(p), reviews });
 });
 
 // Onboard / update own provider profile (multipart docs)
@@ -115,8 +133,59 @@ r.post(
 );
 
 r.get("/me/status", requireAuth, async (req: AuthRequest, res) => {
-  const p = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  const p = await prisma.providerProfile.findUnique({
+    where: { userId: req.userId! },
+    include: {
+      district: true,
+      services: { include: { service: true } },
+      leaves: { orderBy: { date: "asc" } },
+    },
+  });
   res.json({ profile: p });
+});
+
+r.put("/me/availability", requireAuth, async (req: AuthRequest, res) => {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  if (!profile) return res.status(404).json({ error: "No provider profile" });
+  const isAvailable = req.body?.isAvailable !== undefined ? Boolean(req.body.isAvailable) : profile.isAvailable;
+  const workStartHour =
+    typeof req.body?.workStartHour === "number"
+      ? Math.max(0, Math.min(22, Math.floor(req.body.workStartHour)))
+      : profile.workStartHour;
+  const workEndHour =
+    typeof req.body?.workEndHour === "number"
+      ? Math.max(workStartHour + 1, Math.min(23, Math.floor(req.body.workEndHour)))
+      : profile.workEndHour;
+  const updated = await prisma.providerProfile.update({
+    where: { id: profile.id },
+    data: { isAvailable, workStartHour, workEndHour },
+  });
+  res.json({ profile: updated });
+});
+
+r.post("/me/leaves", requireAuth, async (req: AuthRequest, res) => {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  if (!profile) return res.status(404).json({ error: "No provider profile" });
+  const date = typeof req.body?.date === "string" ? req.body.date.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return res.status(400).json({ error: "Date must be YYYY-MM-DD" });
+  }
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 200) : null;
+  const leave = await prisma.providerLeave.upsert({
+    where: { providerId_date: { providerId: profile.id, date } },
+    update: { reason },
+    create: { providerId: profile.id, date, reason },
+  });
+  res.status(201).json({ leave });
+});
+
+r.delete("/me/leaves/:id", requireAuth, async (req: AuthRequest, res) => {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+  if (!profile) return res.status(404).json({ error: "No provider profile" });
+  await prisma.providerLeave.deleteMany({
+    where: { id: req.params.id, providerId: profile.id },
+  });
+  res.json({ ok: true });
 });
 
 r.put("/me/pricing", requireAuth, async (req: AuthRequest, res) => {
@@ -130,6 +199,56 @@ r.put("/me/pricing", requireAuth, async (req: AuthRequest, res) => {
     });
   }
   res.json({ ok: true });
+});
+
+r.get("/:id/slots", async (req, res) => {
+  const p = await prisma.providerProfile.findUnique({
+    where: { id: req.params.id },
+    include: { leaves: true },
+  });
+  if (!p || p.verificationStatus !== "APPROVED") return res.status(404).json({ error: "Provider not found" });
+
+  const dateStr =
+    typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+  const leave = p.leaves.find((l) => l.date === dateStr);
+  if (!p.isAvailable || leave) {
+    return res.json({
+      date: dateStr,
+      available: false,
+      onLeave: Boolean(leave),
+      reason: leave?.reason ?? (p.isAvailable ? undefined : "Provider has paused new bookings"),
+      slots: [],
+    });
+  }
+
+  const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
+  const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
+  const existing = await prisma.booking.findMany({
+    where: {
+      providerId: p.userId,
+      status: { in: ["REQUESTED", "CONFIRMED", "IN_PROGRESS"] },
+      scheduledAt: { gte: dayStart, lte: dayEnd },
+    },
+    select: { scheduledAt: true },
+  });
+  const bookedHours = new Set(existing.map((b) => new Date(b.scheduledAt).getUTCHours()));
+
+  const slots: Array<{ hour: number; label: string; iso: string; booked: boolean }> = [];
+  for (let h = p.workStartHour; h < p.workEndHour; h++) {
+    const hh = String(h).padStart(2, "0");
+    const period = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    slots.push({
+      hour: h,
+      label: `${h12}:00 ${period}`,
+      iso: `${dateStr}T${hh}:00:00.000Z`,
+      booked: bookedHours.has(h),
+    });
+  }
+  res.json({ date: dateStr, available: true, onLeave: false, slots });
 });
 
 export default r;

@@ -45,6 +45,35 @@ export async function seed() {
     update: { role: "SUPER_ADMIN", phoneVerified: true },
     create: { phone: adminPhone, name: "Super Admin", role: "SUPER_ADMIN", phoneVerified: true },
   });
+
+  const plumberService = await prisma.service.findFirst({ where: { name: "Plumber on Visit" } });
+  const demoProviderUser = await prisma.user.upsert({
+    where: { phone: "8888888888" },
+    update: { role: "PROVIDER", phoneVerified: true },
+    create: { phone: "8888888888", name: "Ramesh Kumar", role: "PROVIDER", phoneVerified: true },
+  });
+  const demoProfile = await prisma.providerProfile.upsert({
+    where: { userId: demoProviderUser.id },
+    update: { verificationStatus: "APPROVED" },
+    create: {
+      userId: demoProviderUser.id,
+      displayName: "Ramesh Plumbing & Repairs",
+      bio: "10+ years experience in home plumbing, pipe leaks, and bathroom fittings.",
+      addressLine: "14 Main Market, Demo District",
+      pincodeCode: "123456",
+      districtId: district.id,
+      verificationStatus: "APPROVED",
+      avgRating: 4.8,
+      totalReviews: 12,
+    },
+  });
+  if (plumberService) {
+    await prisma.providerService.upsert({
+      where: { providerId_serviceId: { providerId: demoProfile.id, serviceId: plumberService.id } },
+      update: { active: true, price: 299 },
+      create: { providerId: demoProfile.id, serviceId: plumberService.id, price: 299, active: true },
+    });
+  }
   console.log("Seed done:", district.slug);
 }
 

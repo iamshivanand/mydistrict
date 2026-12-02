@@ -28,7 +28,7 @@ r.get("/providers", async (req, res) => {
   res.json({
     providers: await prisma.providerProfile.findMany({
       where: status ? { verificationStatus: status as never } : {},
-      include: { user: true, district: true },
+      include: { user: true, district: true, services: { include: { service: true } } },
       orderBy: { createdAt: "desc" }, take: 100,
     }),
   });
@@ -86,13 +86,17 @@ r.post("/users/:id/unblock", async (req: AuthRequest, res) => {
 
 // Dashboard + audit
 r.get("/dashboard", async (_req, res) => {
-  const [users, pending, bookings, revenue] = await Promise.all([
+  const [users, pending, bookings, paidBookings] = await Promise.all([
     prisma.user.count(),
     prisma.providerProfile.count({ where: { verificationStatus: "PENDING" } }),
     prisma.booking.count(),
-    prisma.booking.aggregate({ where: { paymentStatus: { in: ["PAID", "CASH_COLLECTED"] } }, _sum: { priceQuoted: true } }),
+    prisma.booking.findMany({
+      where: { paymentStatus: { in: ["PAID", "CASH_COLLECTED"] } },
+      select: { priceFinal: true, priceQuoted: true },
+    }),
   ]);
-  res.json({ kpis: { users, pendingProviders: pending, bookings, revenue: revenue._sum.priceQuoted ?? 0 } });
+  const revenue = paidBookings.reduce((sum, b) => sum + (b.priceFinal ?? b.priceQuoted), 0);
+  res.json({ kpis: { users, pendingProviders: pending, bookings, revenue } });
 });
 
 r.get("/bookings", async (req, res) => {
