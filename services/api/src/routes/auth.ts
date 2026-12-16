@@ -256,4 +256,32 @@ export default async function authRoutes(app: FastifyInstance) {
     await prisma.savedAddress.deleteMany({ where: { id, userId: req.userId! } });
     return { ok: true };
   });
+
+  app.post("/push-token", { preHandler: [requireAuth] }, async (req, reply) => {
+    const body = (req.body ?? {}) as { token?: unknown; platform?: unknown };
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const platform = typeof body.platform === "string" && body.platform.trim() ? body.platform.trim().slice(0, 20) : "android";
+    if (token.length < 8 || token.length > 300) {
+      return reply.code(400).send({ error: "Valid push token required" });
+    }
+    const row = await prisma.devicePushToken.upsert({
+      where: { token },
+      update: { userId: req.userId!, platform, active: true },
+      create: { userId: req.userId!, token, platform, active: true },
+    });
+    return { ok: true, pushToken: row };
+  });
+
+  app.delete("/push-token", { preHandler: [requireAuth] }, async (req) => {
+    const token = typeof (req.body as { token?: unknown })?.token === "string"
+      ? (req.body as { token: string }).token.trim()
+      : "";
+    if (token) {
+      await prisma.devicePushToken.updateMany({
+        where: { token, userId: req.userId! },
+        data: { active: false },
+      });
+    }
+    return { ok: true };
+  });
 }

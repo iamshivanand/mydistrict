@@ -30,6 +30,7 @@ import { verifyFileAccess } from "./utils/fileSigning";
 import { verifyAdmin } from "./utils/jwt";
 import { formatApiError, logDevError } from "./utils/errors";
 import { startNotificationWorker, stopNotificationWorker } from "./utils/notificationWorker";
+import { startBookingSlaWorker, stopBookingSlaWorker } from "./utils/bookingSlaWorker";
 
 const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
 
@@ -130,10 +131,12 @@ async function start() {
   const port = Number(process.env.API_PORT ?? 4000);
   await app.listen({ port, host: "0.0.0.0" });
   startNotificationWorker();
+  startBookingSlaWorker();
   console.log(`API listening on :${port}`);
 
   const shutdown = async () => {
     stopNotificationWorker();
+    stopBookingSlaWorker();
     await app.close();
     process.exit(0);
   };

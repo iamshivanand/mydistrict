@@ -1,6 +1,16 @@
 import { FastifyInstance } from "fastify";
 import { prisma } from "../utils/db";
 import { requireAuth } from "../middleware/auth";
+import { notifyUser } from "../utils/notify";
+import { emitToUser } from "../utils/realtime";
+import { reassignBookingIfPossible } from "../utils/bookingSlaWorker";
+import { cancelAndRefundBooking } from "./bookings";
+
+function normalizeWaPhone(raw?: string): string {
+  const digits = (raw ?? "").replace(/\D/g, "");
+  if (digits.length >= 10) return digits.slice(-10);
+  return digits;
+}
 
 export default async function whatsappRoutes(app: FastifyInstance) {
   // Meta WhatsApp Cloud API Webhook verification
@@ -29,7 +39,66 @@ export default async function whatsappRoutes(app: FastifyInstance) {
 
     const incomingText =
       body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]?.text?.body ?? body.text ?? "";
+    const senderRaw =
+      body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]?.from ?? body.from ?? "";
+    const senderPhone = normalizeWaPhone(senderRaw);
     const normalized = incomingText.trim().toUpperCase();
+
+    const actionMatch = normalized.match(/^(ACCEPT|DECLINE)\s+([A-Z0-9]{6})$/);
+    if (actionMatch && senderPhone.length === 10) {
+      const action = actionMatch[1] as "ACCEPT" | "DECLINE";
+      const code = actionMatch[2].toLowerCase();
+      const providerUser = await prisma.user.findUnique({ where: { phone: senderPhone } });
+      if (!providerUser) {
+        return { ok: false, botReply: "Phone number is not registered as a MyDistrict provider." };
+      }
+      const candidates = await prisma.booking.findMany({
+        where: { providerId: providerUser.id, status: "REQUESTED" },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+      });
+      const booking = candidates.find((b) => b.id.toLowerCase().endsWith(code));
+      if (!booking) {
+        return { ok: false, botReply: `No pending booking #${code.toUpperCase()} found for your account.` };
+      }
+      if (action === "ACCEPT") {
+        await prisma.booking.update({
+          where: { id: booking.id },
+          data: { status: "CONFIRMED", acceptDeadlineAt: null },
+        });
+        await notifyUser(booking.consumerId, {
+          title: "Booking Confirmed",
+          body: `Your booking #${code.toUpperCase()} was confirmed by the provider.`,
+          payload: { bookingId: booking.id },
+        });
+        emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status: "CONFIRMED" });
+        return {
+          ok: true,
+          action: "ACCEPTED",
+          bookingId: booking.id,
+          botReply: `✅ Booking #${code.toUpperCase()} confirmed! Customer has been notified.`,
+        };
+      }
+      const re = await reassignBookingIfPossible(booking.id, "Declined via WhatsApp");
+      if (!re.reassigned) {
+        await cancelAndRefundBooking(booking, providerUser.id, "Declined via WhatsApp");
+        await notifyUser(booking.consumerId, {
+          title: "Booking Cancelled",
+          body: `Provider could not accept booking #${code.toUpperCase()}. Any wallet credit used was refunded.`,
+          payload: { bookingId: booking.id },
+        });
+        emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status: "CANCELLED" });
+      }
+      return {
+        ok: true,
+        action: "DECLINED",
+        reassigned: re.reassigned,
+        bookingId: booking.id,
+        botReply: re.reassigned
+          ? `Booking #${code.toUpperCase()} declined and reassigned to ${re.newProviderName}.`
+          : `Booking #${code.toUpperCase()} declined and cancelled.`,
+      };
+    }
 
     if (normalized.startsWith("TIFFIN") || normalized.startsWith("MENU")) {
       const flyers = await prisma.providerFlyer.findMany({

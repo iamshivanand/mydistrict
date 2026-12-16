@@ -135,6 +135,20 @@ export function BookingsScreen({ onRequireLogin }: Props) {
     }
   }
 
+  async function reassignBooking(bookingId: string) {
+    try {
+      const res = await api.post<{ reassigned: boolean; newProviderName?: string }>(`/bookings/${bookingId}/reassign`, {});
+      setMsg(
+        res.reassigned
+          ? `✓ Matched with ${res.newProviderName || "another verified pro"}!`
+          : "No backup pro is free for this slot right now."
+      );
+      loadBookings();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
   useEffect(() => {
     loadBookings();
   }, []);
@@ -348,6 +362,11 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                 ) : null}
 
                 <View style={styles.actions}>
+                  {item.status === "REQUESTED" ? (
+                    <TouchableOpacity style={styles.secondaryBtn} onPress={() => void reassignBooking(item.id)}>
+                      <Text style={styles.secondaryText}>🔄 Switch Pro</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {item.status !== "COMPLETED" && item.status !== "CANCELLED" ? (
                     <TouchableOpacity style={styles.secondaryBtn} onPress={() => showCompletionOtp(item.id)}>
                       <Text style={styles.secondaryText}>Completion OTP</Text>

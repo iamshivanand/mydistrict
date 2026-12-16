@@ -88,6 +88,7 @@ interface ProviderBooking {
   warrantyClaimedAt?: string | null;
   warrantyIssue?: string | null;
   assignedStaffName?: string | null;
+  acceptDeadlineAt?: string | null;
   serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText: string;
@@ -736,8 +737,13 @@ export default function ProviderDashboardPage() {
               <div key={b.id} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                   <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                    <strong>{b.service?.name} · ₹{b.priceFinal ?? b.priceQuoted}</strong>
+                    <strong>#{b.id.slice(-6).toUpperCase()} · {b.service?.name} · ₹{b.priceFinal ?? b.priceQuoted}</strong>
                     {b.isUrgent && <span className="pill pill-red" style={{ fontSize: 11 }}>🚨 Urgent</span>}
+                    {b.status === "REQUESTED" && b.acceptDeadlineAt && (
+                      <span className="pill pill-amber" style={{ fontSize: 11 }}>
+                        ⏱ Respond by {new Date(b.acceptDeadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    )}
                     {b.recipientName && (
                       <span className="pill pill-blue" style={{ fontSize: 11 }}>
                         👪 For: {b.recipientName}{b.recipientPhone ? ` (${b.recipientPhone})` : ""}

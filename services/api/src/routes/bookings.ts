@@ -7,9 +7,59 @@ import { validate } from "../middleware/validate";
 import { parseMultipartForm, publicFileUrl } from "../middleware/upload";
 import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { emitToUser } from "../utils/realtime";
+import { notifyUser } from "../utils/notify";
+import { reassignBookingIfPossible } from "../utils/bookingSlaWorker";
 import { computeCouponDiscount } from "./coupons";
 
 const otp6 = () => crypto.randomInt(100000, 1000000).toString();
+
+export async function cancelAndRefundBooking(
+  booking: {
+    id: string;
+    consumerId: string;
+    providerId: string;
+    walletUsed: number;
+    couponCode: string | null;
+    paymentStatus: string;
+  },
+  actorId: string,
+  reason?: string
+) {
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.booking.update({
+      where: { id: booking.id },
+      data: {
+        status: "CANCELLED",
+        acceptDeadlineAt: null,
+        cancelledBy: actorId,
+        cancelReason: reason,
+        ...(booking.paymentStatus === "PAID" ? { paymentStatus: "REFUNDED" } : {}),
+      },
+    });
+    if (booking.walletUsed > 0) {
+      await tx.user.update({
+        where: { id: booking.consumerId },
+        data: { walletBalance: { increment: booking.walletUsed } },
+      });
+      await tx.walletLedger.create({
+        data: {
+          userId: booking.consumerId,
+          amount: booking.walletUsed,
+          type: "CREDIT",
+          reason: `Refund for cancelled booking #${booking.id.slice(-6)}`,
+          bookingId: booking.id,
+        },
+      });
+    }
+    if (booking.couponCode) {
+      await tx.coupon.updateMany({
+        where: { code: booking.couponCode, usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+    }
+    return updated;
+  });
+}
 
 const TRANSITIONS: Record<string, string[]> = {
   REQUESTED: ["CONFIRMED", "CANCELLED"],
@@ -112,7 +162,24 @@ export default async function bookingRoutes(app: FastifyInstance) {
       : 0;
     const finalQuoted = Math.max(0, afterCoupon - walletUsed);
 
-    const booking = await prisma.$transaction(async (tx) => {
+    const scheduledDate = new Date(b.scheduledAt);
+    const slotStart = new Date(scheduledDate.getTime() - 59 * 60_000);
+    const slotEnd = new Date(scheduledDate.getTime() + 59 * 60_000);
+    const slaMinutes = b.isUrgent ? 5 : 15;
+    const acceptDeadlineAt = new Date(Date.now() + slaMinutes * 60_000);
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      const conflict = await tx.booking.findFirst({
+        where: {
+          providerId: b.providerId,
+          status: { in: ["REQUESTED", "CONFIRMED", "IN_PROGRESS"] },
+          scheduledAt: { gte: slotStart, lte: slotEnd },
+        },
+        select: { id: true },
+      });
+      if (conflict) {
+        return { error: "This time slot was just booked by another customer. Please choose another slot.", code: "SLOT_TAKEN" as const };
+      }
       if (appliedCouponCode) {
         await tx.coupon.update({
           where: { code: appliedCouponCode },
@@ -131,7 +198,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
           providerId: b.providerId,
           serviceId: b.serviceId,
           districtId: providerUser.providerProfile!.districtId,
-          scheduledAt: new Date(b.scheduledAt),
+          scheduledAt: scheduledDate,
           addressText: b.addressText,
           lat: b.lat,
           lng: b.lng,
@@ -146,6 +213,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
           recipientPhone: b.recipientPhone ?? null,
           serviceDetails: b.serviceDetails ? (b.serviceDetails as never) : undefined,
           completionOtp: otp6(),
+          acceptDeadlineAt,
         },
       });
       if (walletUsed > 0) {
@@ -159,20 +227,21 @@ export default async function bookingRoutes(app: FastifyInstance) {
           },
         });
       }
-      return created;
+      return { booking: created };
     });
 
-    await prisma.notification.create({
-      data: {
-        userId: b.providerId,
-        channel: "IN_APP",
-        title: b.isUrgent ? "🚨 Urgent Express Booking" : "New booking",
-        body: `New${b.isUrgent ? " urgent" : ""} booking ${booking.id}`,
-        payload: { bookingId: booking.id, isUrgent: Boolean(b.isUrgent) },
-      },
+    if ("error" in txResult) {
+      return reply.code(409).send({ error: txResult.error, code: txResult.code });
+    }
+    const booking = txResult.booking;
+    const code = booking.id.slice(-6).toUpperCase();
+
+    await notifyUser(b.providerId, {
+      title: b.isUrgent ? `🚨 Urgent Booking #${code}` : `🔔 New Booking #${code}`,
+      body: `${ps.service.name} at ${b.addressText} · ₹${finalQuoted}. Reply ACCEPT ${code} or DECLINE ${code} within ${slaMinutes} mins.`,
+      payload: { bookingId: booking.id, code, isUrgent: Boolean(b.isUrgent) },
     });
     emitToUser(b.providerId, "booking_update", { bookingId: booking.id, status: booking.status });
-    emitToUser(b.providerId, "notification", { title: "New booking", bookingId: booking.id });
     return reply.code(201).send({ booking });
   });
 
@@ -214,19 +283,21 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
     if (status === "CANCELLED") {
       if (!["REQUESTED", "CONFIRMED"].includes(booking.status)) return reply.code(400).send({ error: "Cannot cancel now" });
-      const updated = await prisma.booking.update({
-        where: { id: booking.id },
-        data: { status: "CANCELLED", cancelledBy: req.userId, cancelReason: reason },
+      if (isProvider && booking.status === "REQUESTED") {
+        const re = await reassignBookingIfPossible(booking.id, reason || "Provider declined");
+        if (re.reassigned) {
+          const refreshed = await prisma.booking.findUnique({ where: { id: booking.id } });
+          return { booking: refreshed, reassigned: true };
+        }
+      }
+      const updated = await cancelAndRefundBooking(booking, req.userId!, reason);
+      const notifyTarget = isConsumer ? booking.providerId : booking.consumerId;
+      await notifyUser(notifyTarget, {
+        title: "Booking Cancelled",
+        body: `Booking #${booking.id.slice(-6).toUpperCase()} was cancelled.${booking.walletUsed > 0 ? ` ₹${booking.walletUsed} refunded to wallet.` : ""}`,
+        payload: { bookingId: booking.id },
       });
-      await prisma.notification.create({
-        data: {
-          userId: isConsumer ? booking.providerId : booking.consumerId,
-          channel: "IN_APP",
-          title: "Booking Cancelled",
-          body: `Booking ${booking.id.slice(0, 8)} was cancelled.`,
-          payload: { bookingId: booking.id },
-        },
-      });
+      emitToUser(notifyTarget, "booking_update", { bookingId: booking.id, status: "CANCELLED" });
       return { booking: updated };
     }
 
@@ -301,32 +372,43 @@ export default async function bookingRoutes(app: FastifyInstance) {
         }
         return u;
       });
-      await prisma.notification.create({
-        data: {
-          userId: booking.consumerId,
-          channel: "IN_APP",
-          title: "Service Completed",
-          body: `Your booking is complete. Total: ₹${updated.priceFinal ?? updated.priceQuoted}.`,
-          payload: { bookingId: booking.id },
-        },
+      await notifyUser(booking.consumerId, {
+        title: "Service Completed",
+        body: `Your booking is complete. Total: ₹${updated.priceFinal ?? updated.priceQuoted}.`,
+        payload: { bookingId: booking.id },
       });
       emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status: "COMPLETED" });
       emitToUser(booking.providerId, "booking_update", { bookingId: booking.id, status: "COMPLETED" });
       return { booking: updated };
     }
 
-    const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: status as never } });
-    await prisma.notification.create({
+    const updated = await prisma.booking.update({
+      where: { id: booking.id },
       data: {
-        userId: booking.consumerId,
-        channel: "IN_APP",
-        title: `Booking ${status === "CONFIRMED" ? "Confirmed" : "In Progress"}`,
-        body: `Provider updated your booking to ${status}.`,
-        payload: { bookingId: booking.id },
+        status: status as never,
+        ...(status === "CONFIRMED" ? { acceptDeadlineAt: null } : {}),
       },
+    });
+    await notifyUser(booking.consumerId, {
+      title: `Booking ${status === "CONFIRMED" ? "Confirmed" : "In Progress"}`,
+      body: `Provider updated your booking #${booking.id.slice(-6).toUpperCase()} to ${status}.`,
+      payload: { bookingId: booking.id },
     });
     emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status });
     return { booking: updated };
+  });
+
+  app.post("/:id/reassign", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking || booking.consumerId !== req.userId) {
+      return reply.code(404).send({ error: "Booking not found" });
+    }
+    if (booking.status !== "REQUESTED") {
+      return reply.code(400).send({ error: "Only pending REQUESTED bookings can be reassigned" });
+    }
+    const result = await reassignBookingIfPossible(id, "Customer requested alternate provider");
+    return result;
   });
 
   app.patch("/:id/reschedule", { preHandler: [requireAuth] }, async (req, reply) => {
@@ -615,14 +697,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
         quoteApprovalStatus: "PENDING",
       },
     });
-    await prisma.notification.create({
-      data: {
-        userId: booking.consumerId,
-        channel: "IN_APP",
-        title: "Estimate Approval Requested",
-        body: `Provider proposed ₹${Math.round(proposed)}${note ? ` (${note.slice(0, 60)})` : ""}. Tap to approve or decline.`,
-        payload: { bookingId: id },
-      },
+    await notifyUser(booking.consumerId, {
+      title: "Estimate Approval Requested",
+      body: `Provider proposed ₹${Math.round(proposed)}${note ? ` (${note.slice(0, 60)})` : ""}. Tap to approve or decline.`,
+      payload: { bookingId: id },
     });
     return { booking: updated };
   });
@@ -692,14 +770,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
         ...(action === "APPROVE" && booking.quoteProposedPrice != null ? { priceFinal: booking.quoteProposedPrice } : {}),
       },
     });
-    await prisma.notification.create({
-      data: {
-        userId: booking.providerId,
-        channel: "IN_APP",
-        title: `Estimate ${action === "APPROVE" ? "Approved" : "Declined"}`,
-        body: `Customer ${action === "APPROVE" ? "approved" : "declined"} the updated estimate.`,
-        payload: { bookingId: id },
-      },
+    await notifyUser(booking.providerId, {
+      title: `Estimate ${action === "APPROVE" ? "Approved" : "Declined"}`,
+      body: `Customer ${action === "APPROVE" ? "approved" : "declined"} the updated estimate.`,
+      payload: { bookingId: id },
     });
     return { booking: updated };
   });

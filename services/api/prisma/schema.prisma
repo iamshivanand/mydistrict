@@ -125,6 +125,7 @@ model User {
   subscriptionsAsProvider ServiceSubscription[] @relation("ProviderSubscriptions")
   jobRequests     JobRequest[]     @relation("ConsumerJobRequests")
   jobBids         JobBid[]         @relation("ProviderJobBids")
+  pushTokens      DevicePushToken[]
 
   @@index([referralCode])
 }
@@ -358,6 +359,9 @@ model Booking {
   discountAmount      Int           @default(0)
   walletUsed          Int           @default(0)
   completionOtp       String
+  acceptDeadlineAt    DateTime?
+  reassignedCount     Int           @default(0)
+  declinedProviderIds String[]      @default([])
   cancelledBy         String?
   cancelReason        String?
   createdAt           DateTime      @default(now())
@@ -447,6 +451,19 @@ model Notification {
   createdAt DateTime  @default(now())
 
   @@index([userId, createdAt])
+}
+
+model DevicePushToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  platform  String   @default("android")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, active])
 }
 
 enum EventStatus {

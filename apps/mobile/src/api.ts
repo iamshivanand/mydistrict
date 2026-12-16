@@ -140,6 +140,8 @@ export interface BookingItem {
   priceQuoted: number;
   scheduledAt: string;
   addressText: string;
+  acceptDeadlineAt?: string | null;
+  reassignedCount?: number;
   serviceDetails?: Record<string, unknown> | null;
   issuePhotoUrls?: string[];
   completionPhotoUrls?: string[];

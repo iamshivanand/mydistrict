@@ -30,6 +30,8 @@ interface BookingRow {
   warrantyClaimedAt?: string | null;
   warrantyIssue?: string | null;
   assignedStaffName?: string | null;
+  acceptDeadlineAt?: string | null;
+  reassignedCount?: number;
   serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText?: string;
@@ -268,6 +270,21 @@ export default function Bookings() {
     }
   }
 
+  async function reassignBooking(bookingId: string) {
+    setMsg("");
+    try {
+      const res = await api().post<{ reassigned: boolean; newProviderName?: string }>(`/bookings/${bookingId}/reassign`, {});
+      setMsg(
+        res.reassigned
+          ? `✓ Reassigned to ${res.newProviderName || "another verified pro"}!`
+          : "No other provider is free for this exact slot right now."
+      );
+      load();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  }
+
   async function submitDispute(bookingId: string) {
     if (disputeSubject.trim().length < 4 || disputeDesc.trim().length < 10) {
       setMsg("Please enter a subject (min 4 chars) and description (min 10 chars).");
@@ -369,7 +386,7 @@ export default function Bookings() {
               </div>
 
               {b.status !== "CANCELLED" && (
-                <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
                   {STEPS.map((st, idx) => (
                     <span
                       key={st}
@@ -383,6 +400,16 @@ export default function Bookings() {
                       {idx <= stepIdx ? "✓ " : ""}{st.replace("_", " ")}
                     </span>
                   ))}
+                  {b.status === "REQUESTED" && b.acceptDeadlineAt && (
+                    <span className="pill pill-amber" style={{ fontSize: 11 }}>
+                      ⏱ Auto-switches if no reply by {new Date(b.acceptDeadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  )}
+                  {(b.reassignedCount ?? 0) > 0 && (
+                    <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                      🔄 Matched to backup pro
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -433,6 +460,11 @@ export default function Bookings() {
               />
 
               <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                {b.status === "REQUESTED" && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => void reassignBooking(b.id)}>
+                    🔄 Try Another Pro
+                  </button>
+                )}
                 {b.status !== "COMPLETED" && b.status !== "CANCELLED" && (
                   <>
                     <button className="btn btn-outline btn-sm" onClick={() => showCode(b.id)}>
