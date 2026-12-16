@@ -7,9 +7,11 @@ import {
   TextInput,
   ActivityIndicator,
   Linking,
+  Image,
   StyleSheet,
 } from "react-native";
-import { api, BookingItem, getTokenSync } from "../api";
+import { api, API_FILES, BookingItem, getTokenSync } from "../api";
+import { MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import { COLORS } from "../theme";
 
 interface Props {
@@ -271,9 +273,36 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                 <Text style={styles.meta}>{item.addressText}</Text>
                 {item.serviceDetails && Object.keys(item.serviceDetails).length > 0 ? (
                   <Text style={styles.meta}>
-                    ⚙️ {Object.entries(item.serviceDetails).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join(" · ")}
+                    ⚙️{" "}
+                    {Object.entries(item.serviceDetails)
+                      .filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== false)
+                      .map(([k, v]) => {
+                        if (Array.isArray(v)) return `${k}: ${v.join(", ")}`;
+                        if (typeof v === "object") return `${k}: ${JSON.stringify(v)}`;
+                        return `${k}: ${String(v)}`;
+                      })
+                      .join(" · ")}
                   </Text>
                 ) : null}
+
+                {(item.issuePhotoUrls ?? []).length > 0 ? (
+                  <View style={{ flexDirection: "row", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+                    {(item.issuePhotoUrls ?? []).map((u, idx) => (
+                      <Image
+                        key={idx}
+                        source={{ uri: u.startsWith("http") ? u : `${API_FILES}${u}` }}
+                        style={{ width: 52, height: 52, borderRadius: 8 }}
+                      />
+                    ))}
+                  </View>
+                ) : null}
+
+                <MobileCompletionProof
+                  mode="consumer"
+                  bookingId={item.id}
+                  existingPhotos={item.completionPhotoUrls ?? []}
+                  existingProof={item.completionProof ?? null}
+                />
 
                 {["CONFIRMED", "IN_PROGRESS"].includes(item.status) &&
                 item.providerLat != null &&
@@ -298,6 +327,15 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                     <Text style={styles.meta}>
                       Estimate: ₹{item.quoteProposedPrice}{item.quoteNote ? ` (${item.quoteNote})` : ""}
                     </Text>
+                    {Array.isArray(item.quoteItems) && item.quoteItems.length > 0 ? (
+                      <View style={{ gap: 2, marginTop: 4 }}>
+                        {item.quoteItems.map((qi, idx) => (
+                          <Text key={idx} style={{ fontSize: 12, color: COLORS.ink }}>
+                            • {qi.qty}× {qi.label}: ₹{qi.qty * qi.unitPrice}
+                          </Text>
+                        ))}
+                      </View>
+                    ) : null}
                     <View style={styles.actions}>
                       <TouchableOpacity style={styles.btnSmall} onPress={() => respondQuote(item.id, "APPROVE")}>
                         <Text style={styles.btnText}>Approve ₹{item.quoteProposedPrice}</Text>

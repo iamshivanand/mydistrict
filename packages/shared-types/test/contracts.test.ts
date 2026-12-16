@@ -495,5 +495,43 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
       shared.VerifyOtpSchema.parse({ phone: "9999999999", otp: "123456", totpCode: "654321" }).totpCode,
       "654321"
     );
+
+    // Service Blueprints & Admin uiConfig overrides
+    const all49Slugs = [
+      "plumbing-water", "electrician-wiring", "ac-service-repair", "home-deep-cleaning", "pest-control",
+      "salon-women", "mens-grooming", "appliance-repair", "ro-water-purifier", "carpentry-furniture",
+      "house-painting", "home-nursing-care", "maid-cook-babysitter", "packers-movers", "cctv-security",
+      "inverter-battery-solar", "borewell-submersible", "car-wash-detailing", "two-wheeler-mechanic",
+      "laptop-computer-repair", "mobile-tablet-repair", "home-tuition", "wedding-photography",
+      "catering-tiffin", "tiffin-home-meals", "catering-function-chefs", "tent-dj-event-decor",
+      "auto-tempo-loader", "local-cabs-outstation", "laundry-dry-cleaning", "tailoring-boutique",
+      "waterproofing-masonry", "pandit-puja",
+      "car-mechanic-roadside", "driver-on-demand", "gardening-lawn-care", "pet-grooming-vet",
+      "yoga-fitness-trainer", "home-lab-diagnostics", "interior-false-ceiling", "welding-glass-fabrication",
+      "generator-dg-repair", "agri-equipment-spray", "mehndi-saree-draping", "water-tanker-jars",
+      "legal-notary-ca", "security-guards-bouncers", "music-dance-hobby-tutor", "scrap-kabadiwala-pickup",
+    ];
+    for (const slug of all49Slugs) {
+      const bp = shared.resolveServiceBlueprint(slug, slug);
+      assert.ok(bp.archetype, `Missing archetype for ${slug}`);
+      assert.ok(bp.modules, `Missing modules for ${slug}`);
+    }
+
+    const acDefault = shared.resolveServiceBlueprint("ac-service-repair", "AC Service");
+    assert.equal(acDefault.modules.partsRateSheet, true);
+    const acAdminDisabled = shared.resolveServiceBlueprint("ac-service-repair", "AC Service", {
+      modules: { partsRateSheet: false, requireCompletionProof: true },
+      photoPrompt: "Custom AC photo prompt",
+    });
+    assert.equal(acAdminDisabled.modules.partsRateSheet, false);
+    assert.equal(acAdminDisabled.modules.requireCompletionProof, true);
+    assert.equal(acAdminDisabled.photoPrompt, "Custom AC photo prompt");
+
+    const cleanBp = shared.resolveServiceBlueprint("home-deep-cleaning", "Home Deep Cleaning");
+    assert.equal(cleanBp.modules.scopeMatrix, true);
+    assert.equal(shared.computeMatrixSubtotal(cleanBp, { bedroom: 2, kitchen: 1 }), 1550);
+
+    const interiorProfile = shared.resolveServiceProfile("interior-false-ceiling", "Interior");
+    assert.ok(shared.computeEstimatedTotal(499, interiorProfile, { dimensions: "10x10" }) > 499);
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 import { ServiceDetailsBadges } from "./ServiceSpecificUI";
+import { CompletionProofCard } from "./service-modules/CompletionProofCard";
 
 export interface InvoiceData {
   invoiceNumber: string;
@@ -21,6 +22,8 @@ export interface InvoiceData {
   walletUsed?: number;
   serviceDetails?: Record<string, unknown> | null;
   quoteItems?: Array<{ label: string; qty: number; unitPrice: number }> | null;
+  completionPhotoUrls?: string[];
+  completionProof?: Record<string, unknown> | null;
   warrantyUntil?: string | null;
 }
 
@@ -100,6 +103,13 @@ export function InvoiceModal({
         </div>
 
         <ServiceDetailsBadges details={invoice.serviceDetails} />
+
+        <CompletionProofCard
+          mode="consumer"
+          bookingId={invoice.bookingId}
+          existingPhotos={invoice.completionPhotoUrls ?? []}
+          existingProof={invoice.completionProof ?? null}
+        />
 
         {Array.isArray(invoice.quoteItems) && invoice.quoteItems.length > 0 && (
           <div style={{ background: "#f8fafc", padding: 12, borderRadius: 10, display: "grid", gap: 6 }}>

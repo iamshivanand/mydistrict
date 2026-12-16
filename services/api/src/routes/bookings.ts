@@ -58,7 +58,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
     });
     if (!ps?.active) return reply.code(400).send({ error: "Service not offered by provider" });
 
-    const { resolveServiceProfile, computeEstimatedTotal } = await import("@mydistrict/shared-types");
+    const { resolveServiceProfile, computeEstimatedTotal, resolveServiceBlueprint, computeMatrixSubtotal } = await import("@mydistrict/shared-types");
     const detailsObj = (b.serviceDetails && typeof b.serviceDetails === "object" ? b.serviceDetails : {}) as Record<string, unknown>;
     const scalarDetails: Record<string, string | number | boolean> = {};
     for (const [k, v] of Object.entries(detailsObj)) {
@@ -68,6 +68,14 @@ export default async function bookingRoutes(app: FastifyInstance) {
     }
     const profile = resolveServiceProfile(ps.service.category?.slug, ps.service.category?.name);
     let quotedTotal = Object.keys(scalarDetails).length > 0 ? computeEstimatedTotal(ps.price, profile, scalarDetails) : ps.price;
+    const blueprint = resolveServiceBlueprint(
+      ps.service.category?.slug,
+      ps.service.category?.name,
+      (ps.service.category?.uiConfig as Record<string, unknown> | null) ?? null
+    );
+    if (detailsObj.scopeMatrix && typeof detailsObj.scopeMatrix === "object") {
+      quotedTotal += computeMatrixSubtotal(blueprint, detailsObj.scopeMatrix as Record<string, number>);
+    }
     const rawAddOns = Array.isArray(detailsObj.addOns) ? detailsObj.addOns : [];
     const subList = rawAddOns.length > 0
       ? await prisma.providerSubService.findMany({
@@ -195,7 +203,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
       priceNote?: string;
       reason?: string;
     };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking) return reply.code(404).send({ error: "Booking not found" });
     const isProvider = booking.providerId === req.userId;
     const isConsumer = booking.consumerId === req.userId;
@@ -225,6 +236,15 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
     if (status === "COMPLETED") {
       if (otp !== booking.completionOtp) return reply.code(400).send({ error: "Wrong completion OTP. Ask consumer." });
+      const { resolveServiceBlueprint } = await import("@mydistrict/shared-types");
+      const bp = resolveServiceBlueprint(
+        booking.service?.category?.slug,
+        booking.service?.category?.name,
+        (booking.service?.category?.uiConfig as Record<string, unknown> | null) ?? null
+      );
+      if (bp.modules.requireCompletionProof && booking.completionPhotoUrls.length === 0 && !booking.completionProof) {
+        return reply.code(400).send({ error: "Completion proof photo or SOP reading is required for this service." });
+      }
       let finalAmount: number | undefined;
       if (priceFinal !== undefined) {
         const parsedFinal = Number(priceFinal);
@@ -311,7 +331,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.patch("/:id/reschedule", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.consumerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
     if (!["REQUESTED", "CONFIRMED"].includes(booking.status)) {
       return reply.code(400).send({ error: "Cannot reschedule at this stage" });
@@ -347,7 +370,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.patch("/:id/location", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.providerId !== req.userId) {
       return reply.code(404).send({ error: "Booking not found" });
     }
@@ -381,7 +407,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.get("/:id/completion-code", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.consumerId !== req.userId) return reply.code(404).send({ error: "Not found" });
     return { code: booking.completionOtp };
   });
@@ -439,7 +468,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.post("/:id/photos", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
@@ -453,9 +485,59 @@ export default async function bookingRoutes(app: FastifyInstance) {
     return { booking: updated };
   });
 
-  app.get("/:id/messages", { preHandler: [requireAuth] }, async (req, reply) => {
+  app.post("/:id/completion-proof", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking || booking.providerId !== req.userId) {
+      return reply.code(404).send({ error: "Booking not found" });
+    }
+    let uploaded: string[] = [];
+    let readingsObj: Record<string, string | number | boolean> | undefined;
+
+    const ct = req.headers["content-type"] ?? "";
+    if (ct.includes("multipart/form-data")) {
+      const { fields, files } = await parseMultipartForm(req, "public");
+      uploaded = (files.photos ?? files.photo ?? []).map((f) => publicFileUrl(f.filename));
+      if (typeof fields.readings === "string" && fields.readings.trim()) {
+        try {
+          readingsObj = JSON.parse(fields.readings) as Record<string, string | number | boolean>;
+        } catch {
+          return reply.code(400).send({ error: "Invalid readings JSON" });
+        }
+      }
+    } else {
+      const body = (req.body ?? {}) as { readings?: Record<string, string | number | boolean> };
+      if (body.readings && typeof body.readings === "object") {
+        readingsObj = body.readings;
+      }
+    }
+
+    if (uploaded.length === 0 && (!readingsObj || Object.keys(readingsObj).length === 0)) {
+      return reply.code(400).send({ error: "Provide at least one completion photo or SOP reading" });
+    }
+
+    const mergedReadings = {
+      ...((booking.completionProof && typeof booking.completionProof === "object" ? booking.completionProof : {}) as Record<string, unknown>),
+      ...(readingsObj ?? {}),
+    };
+
+    const updated = await prisma.booking.update({
+      where: { id },
+      data: {
+        ...(uploaded.length > 0 ? { completionPhotoUrls: [...booking.completionPhotoUrls, ...uploaded].slice(0, 6) } : {}),
+        ...(Object.keys(mergedReadings).length > 0 ? { completionProof: mergedReadings as never } : {}),
+      },
+    });
+    emitToUser(booking.consumerId, "booking_update", { bookingId: id, status: booking.status });
+    return { booking: updated };
+  });
+
+  app.get("/:id/messages", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
@@ -469,7 +551,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.post("/:id/messages", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
@@ -495,7 +580,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.post("/:id/quote", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.providerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
     const { price, note, items } = (req.body ?? {}) as {
       price?: number;
@@ -581,6 +669,8 @@ export default async function bookingRoutes(app: FastifyInstance) {
         walletUsed: booking.walletUsed ?? 0,
         serviceDetails: booking.serviceDetails ?? null,
         quoteItems: booking.quoteItems ?? null,
+        completionPhotoUrls: booking.completionPhotoUrls ?? [],
+        completionProof: booking.completionProof ?? null,
         warrantyUntil: booking.warrantyUntil,
       },
     };
@@ -588,7 +678,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.post("/:id/quote-respond", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.consumerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
     const action = (req.body as { action?: string } | undefined)?.action;
     if (action !== "APPROVE" && action !== "REJECT") return reply.code(400).send({ error: "Action must be APPROVE or REJECT" });
@@ -613,7 +706,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.post("/:id/warranty-claim", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.consumerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
     if (booking.status !== "COMPLETED") return reply.code(400).send({ error: "Warranty applies only to completed bookings" });
     if (booking.warrantyUntil && booking.warrantyUntil < new Date()) {
@@ -639,7 +735,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.patch("/:id/assign-staff", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { service: { include: { category: true } } },
+    });
     if (!booking || booking.providerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
     const staffName = typeof (req.body as { staffName?: unknown })?.staffName === "string"
       ? (req.body as { staffName: string }).staffName.trim().slice(0, 80)

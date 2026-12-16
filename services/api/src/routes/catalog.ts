@@ -34,7 +34,7 @@ export default async function catalogRoutes(app: FastifyInstance) {
     const q = query.q?.trim();
     const terms = expandSearchTerms(q);
     const includeInactive = query.includeInactive === "true";
-    const { page, limit, skip } = parsePageParams(query, 12, 100);
+    const { page, limit, skip } = parsePageParams(query, 12, 150);
     const where = {
       ...(includeInactive ? {} : { active: true }),
       ...(terms.length > 0
@@ -64,7 +64,7 @@ export default async function catalogRoutes(app: FastifyInstance) {
     const query = (req.query ?? {}) as Record<string, string | undefined>;
     const { categoryId, q } = query;
     const includeInactive = query.includeInactive === "true";
-    const { page, limit, skip } = parsePageParams(query, 24, 100);
+    const { page, limit, skip } = parsePageParams(query, 24, 150);
     const where = {
       ...(includeInactive ? {} : { active: true, category: { active: true } }),
       ...(categoryId ? { categoryId } : {}),

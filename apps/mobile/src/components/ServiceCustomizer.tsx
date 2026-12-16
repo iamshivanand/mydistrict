@@ -2,23 +2,43 @@ import { useMemo } from "react";
 import { View, Text, TouchableOpacity, TextInput, StyleSheet } from "react-native";
 import {
   resolveServiceProfile,
+  resolveServiceBlueprint,
   computeEstimatedTotal,
+  computeMatrixSubtotal,
   type ServiceUiProfile,
 } from "@mydistrict/shared-types";
 import { COLORS } from "../theme";
+import {
+  MobilePartsRateSheet,
+  MobileScopeMatrix,
+  MobileRouteAccess,
+  MobileSchedulePlanner,
+  MobileResponsibilityChecklist,
+  MobileServiceOverlay,
+} from "./service-modules/MobileModules";
 
 interface Props {
   categoryName?: string | null;
   categorySlug?: string | null;
+  categoryUiConfig?: Record<string, unknown> | null;
   basePrice?: number;
-  values: Record<string, string | number | boolean>;
-  onChange: (next: Record<string, string | number | boolean>) => void;
+  values: Record<string, unknown>;
+  onChange: (next: Record<string, unknown>) => void;
   compact?: boolean;
+}
+
+function toScalars(v: Record<string, unknown>): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") out[k] = val;
+  }
+  return out;
 }
 
 export function ServiceCustomizer({
   categoryName,
   categorySlug,
+  categoryUiConfig,
   basePrice = 0,
   values,
   onChange,
@@ -29,12 +49,21 @@ export function ServiceCustomizer({
     [categorySlug, categoryName]
   );
 
-  const estimate = useMemo(
-    () => (basePrice > 0 ? computeEstimatedTotal(basePrice, profile, values) : 0),
-    [basePrice, profile, values]
+  const blueprint = useMemo(
+    () => resolveServiceBlueprint(categorySlug, categoryName, categoryUiConfig),
+    [categorySlug, categoryName, categoryUiConfig]
   );
 
-  function setField(key: string, val: string | number | boolean) {
+  const scopeMatrix = (values.scopeMatrix as Record<string, number> | undefined) ?? {};
+  const estimate = useMemo(
+    () =>
+      basePrice > 0
+        ? computeEstimatedTotal(basePrice, profile, toScalars(values)) + computeMatrixSubtotal(blueprint, scopeMatrix)
+        : 0,
+    [basePrice, profile, blueprint, values, scopeMatrix]
+  );
+
+  function setField(key: string, val: unknown) {
     onChange({ ...values, [key]: val });
   }
 
@@ -48,6 +77,34 @@ export function ServiceCustomizer({
 
       {profile.fields.map((field) => {
         const current = values[field.key];
+        if (field.type === "multi_chips" && field.options) {
+          const selected = String(current ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+          return (
+            <View key={field.key} style={styles.fieldWrap}>
+              <Text style={styles.label}>{field.label}</Text>
+              <View style={styles.chipRow}>
+                {field.options.map((opt) => {
+                  const active = selected.includes(opt.value);
+                  return (
+                    <TouchableOpacity
+                      key={opt.value}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => {
+                        const next = active ? selected.filter((x) => x !== opt.value) : [...selected, opt.value];
+                        setField(field.key, next.join(", "));
+                      }}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {active ? "✓ " : ""}{opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          );
+        }
+
         if ((field.type === "chips" || field.type === "select") && field.options) {
           return (
             <View key={field.key} style={styles.fieldWrap}>
@@ -124,6 +181,53 @@ export function ServiceCustomizer({
           </View>
         );
       })}
+
+      {!compact && (
+        <View style={{ gap: 8, marginTop: 4 }}>
+          {blueprint.modules.partsRateSheet && (
+            <MobilePartsRateSheet
+              symptoms={blueprint.symptoms}
+              partsRates={blueprint.partsRates}
+              selectedSymptoms={(values.symptoms as string[] | undefined) ?? []}
+              onSymptomsChange={(symptoms) => setField("symptoms", symptoms)}
+            />
+          )}
+          {blueprint.modules.scopeMatrix && (
+            <MobileScopeMatrix
+              title={blueprint.scopeMatrixTitle}
+              items={blueprint.scopeMatrixItems}
+              values={scopeMatrix}
+              onChange={(nextMatrix) => setField("scopeMatrix", nextMatrix)}
+            />
+          )}
+          {blueprint.modules.routeAccess && (
+            <MobileRouteAccess
+              config={blueprint.routeConfig}
+              value={(values.route as Record<string, unknown> | undefined) ?? {}}
+              onChange={(route) => setField("route", route)}
+              itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+            />
+          )}
+          {blueprint.modules.schedulePlanner && (
+            <MobileSchedulePlanner
+              mode={blueprint.scheduleMode}
+              value={(values.schedule as Record<string, unknown> | undefined) ?? {}}
+              onChange={(schedule) => setField("schedule", schedule)}
+            />
+          )}
+          <MobileServiceOverlay
+            overlay={blueprint.overlay}
+            value={values}
+            onChange={(next) => onChange(next)}
+          />
+          {blueprint.modules.responsibilityChecklist && (
+            <MobileResponsibilityChecklist
+              providerBrings={blueprint.providerBrings}
+              customerArranges={blueprint.customerArranges}
+            />
+          )}
+        </View>
+      )}
     </View>
   );
 }

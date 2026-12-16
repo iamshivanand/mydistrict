@@ -1,5 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
+import {
+  resolveServiceBlueprint,
+  type ModuleVisibilityConfig,
+  type ServiceOverlayKey,
+} from "@mydistrict/shared-types";
 import { adminApi } from "../../lib/api";
 import AdminShell from "../AdminShell";
 
@@ -11,6 +16,7 @@ interface Category {
   requiresLocation?: boolean;
   requiresCertificate?: boolean;
   active?: boolean;
+  uiConfig?: Record<string, unknown> | null;
 }
 
 interface Service {
@@ -55,8 +61,48 @@ export default function Catalog() {
   const [editPrice, setEditPrice] = useState("");
   const [editUnit, setEditUnit] = useState("");
   const [showInactive, setShowInactive] = useState(false);
+  const [configCat, setConfigCat] = useState<Category | null>(null);
+  const [uiModules, setUiModules] = useState<ModuleVisibilityConfig | null>(null);
+  const [uiOverlay, setUiOverlay] = useState<ServiceOverlayKey>("none");
+  const [uiPhotoPrompt, setUiPhotoPrompt] = useState("");
+  const [uiProviderBrings, setUiProviderBrings] = useState("");
+  const [uiCustomerArranges, setUiCustomerArranges] = useState("");
+  const [savingUi, setSavingUi] = useState(false);
   const [msg, setMsg] = useState({ text: "", type: "" });
   const [loading, setLoading] = useState(true);
+
+  function openUiConfig(cat: Category) {
+    const bp = resolveServiceBlueprint(cat.slug, cat.name, cat.uiConfig ?? null);
+    setConfigCat(cat);
+    setUiModules({ ...bp.modules });
+    setUiOverlay(bp.overlay);
+    setUiPhotoPrompt(bp.photoPrompt);
+    setUiProviderBrings(bp.providerBrings.join(", "));
+    setUiCustomerArranges(bp.customerArranges.join(", "));
+  }
+
+  async function saveUiConfig() {
+    if (!configCat || !uiModules) return;
+    setSavingUi(true);
+    try {
+      const uiConfig = {
+        ...(configCat.uiConfig ?? {}),
+        modules: uiModules,
+        overlay: uiOverlay,
+        photoPrompt: uiPhotoPrompt.trim(),
+        providerBrings: uiProviderBrings.split(",").map((s) => s.trim()).filter(Boolean),
+        customerArranges: uiCustomerArranges.split(",").map((s) => s.trim()).filter(Boolean),
+      };
+      await adminApi().patch(`/catalog/categories/${configCat.id}`, { uiConfig });
+      setMsg({ text: `✓ Saved UI modules for ${configCat.name}.`, type: "ok" });
+      setConfigCat(null);
+      load();
+    } catch (e) {
+      setMsg({ text: String(e), type: "err" });
+    } finally {
+      setSavingUi(false);
+    }
+  }
 
   async function load(incInactive = showInactive) {
     setLoading(true);
@@ -455,10 +501,13 @@ export default function Catalog() {
                     <th>Name</th>
                     <th>Slug</th>
                     <th>Rules</th>
+                    <th>UI Modules</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {cats.map((c) => (
+                  {cats.map((c) => {
+                    const bp = resolveServiceBlueprint(c.slug, c.name, c.uiConfig ?? null);
+                    return (
                     <tr key={c.id}>
                       <td style={{ fontSize: 20 }}>{c.icon ?? "🔧"}</td>
                       <td style={{ fontWeight: 600 }}>{c.name}</td>
@@ -467,10 +516,17 @@ export default function Catalog() {
                         <div style={{ display: "flex", gap: 6 }}>
                           {c.requiresLocation && <span className="badge badge-blue">Location</span>}
                           {c.requiresCertificate && <span className="badge badge-yellow">Certificate</span>}
+                          <span className="badge badge-gray">{bp.archetype}</span>
                         </div>
                       </td>
+                      <td>
+                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => openUiConfig(c)}>
+                          ⚙️ Configure UI
+                        </button>
+                      </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -582,6 +638,95 @@ export default function Catalog() {
             )}
           </div>
         </>
+      )}
+
+      {configCat && uiModules && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 90,
+            background: "rgba(0,0,0,0.65)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setConfigCat(null)}
+        >
+          <div
+            className="form-card"
+            style={{ width: "100%", maxWidth: 640, maxHeight: "90vh", overflowY: "auto", margin: 0 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <div className="form-title" style={{ margin: 0 }}>
+                ⚙️ Configure UI Modules — {configCat.icon} {configCat.name}
+              </div>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setConfigCat(null)}>✕</button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14, fontSize: 13 }}>
+              {(
+                [
+                  ["photoCapture", "M2: Pre-Booking Photo Capture"],
+                  ["partsRateSheet", "M3: Symptoms & Spare-Parts Sheet"],
+                  ["scopeMatrix", "M4: Room / Area / Load Matrix"],
+                  ["routeAccess", "M5: Pickup → Drop Route & Floors"],
+                  ["schedulePlanner", "M6: Schedule / Shift Planner"],
+                  ["responsibilityChecklist", "M7: Who Brings What Checklist"],
+                  ["itemizedQuote", "M8: Itemized Quote Builder"],
+                  ["completionProof", "M9: Completion Proof & SOP"],
+                  ["requireCompletionProof", "Strict: Require M9 Proof on Complete"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(uiModules[key])}
+                    onChange={(e) => setUiModules({ ...uiModules, [key]: e.target.checked })}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="form-col" style={{ marginBottom: 10 }}>
+              <label className="form-label">Service-Specific Overlay</label>
+              <select value={uiOverlay} onChange={(e) => setUiOverlay(e.target.value as ServiceOverlayKey)}>
+                <option value="none">None (Common Modules Only)</option>
+                <option value="tiffin_menu">Tiffin Weekly Menu &amp; Pause</option>
+                <option value="tailoring_measurements">Tailoring Measurement Card</option>
+                <option value="puja_samagri">Pandit Puja Samagri Checklist</option>
+                <option value="tuition_profile">Tuition / Coaching Profile</option>
+                <option value="nursing_brief">Home Nursing Care Brief</option>
+                <option value="event_guest_builder">Events / Catering Guest &amp; Deliverables</option>
+              </select>
+            </div>
+
+            <div className="form-col" style={{ marginBottom: 10 }}>
+              <label className="form-label">M2 Photo Prompt</label>
+              <input value={uiPhotoPrompt} onChange={(e) => setUiPhotoPrompt(e.target.value)} />
+            </div>
+
+            <div className="form-col" style={{ marginBottom: 10 }}>
+              <label className="form-label">M7 Provider Brings (comma-separated)</label>
+              <input value={uiProviderBrings} onChange={(e) => setUiProviderBrings(e.target.value)} />
+            </div>
+
+            <div className="form-col" style={{ marginBottom: 14 }}>
+              <label className="form-label">M7 Customer Arranges (comma-separated)</label>
+              <input value={uiCustomerArranges} onChange={(e) => setUiCustomerArranges(e.target.value)} />
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfigCat(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary btn-sm" disabled={savingUi} onClick={() => void saveUiConfig()}>
+                {savingUi ? "Saving…" : "Save UI Config"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </AdminShell>
   );

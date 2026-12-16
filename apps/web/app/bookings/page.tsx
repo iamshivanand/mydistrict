@@ -4,6 +4,7 @@ import { api, API_FILES } from "../../lib/api";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { MapView } from "../components/MapView";
 import { ServiceDetailsBadges } from "../components/ServiceSpecificUI";
+import { CompletionProofCard } from "../components/service-modules/CompletionProofCard";
 import { InvoiceModal, type InvoiceData } from "../components/InvoiceModal";
 import { useRealtime } from "../../lib/useRealtime";
 
@@ -19,6 +20,8 @@ interface BookingRow {
   recipientName?: string | null;
   recipientPhone?: string | null;
   issuePhotoUrls?: string[];
+  completionPhotoUrls?: string[];
+  completionProof?: Record<string, unknown> | null;
   quoteApprovalStatus?: string;
   quoteProposedPrice?: number | null;
   quoteNote?: string | null;
@@ -33,7 +36,7 @@ interface BookingRow {
   providerLat?: number | null;
   providerLng?: number | null;
   locationUpdatedAt?: string | null;
-  service: { name: string };
+  service: { name: string; category?: { slug: string; name: string; uiConfig?: Record<string, unknown> | null } | null };
   provider?: { id: string; name?: string | null };
   review?: { rating: number } | null;
 }
@@ -421,6 +424,13 @@ export default function Bookings() {
                   ))}
                 </div>
               )}
+
+              <CompletionProofCard
+                mode="consumer"
+                bookingId={b.id}
+                existingPhotos={b.completionPhotoUrls ?? []}
+                existingProof={b.completionProof ?? null}
+              />
 
               <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
                 {b.status !== "COMPLETED" && b.status !== "CANCELLED" && (

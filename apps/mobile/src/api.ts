@@ -89,7 +89,7 @@ export interface ProviderServiceItem {
   service: {
     id: string;
     name: string;
-    category?: { id: string; name: string; slug?: string };
+    category?: { id: string; name: string; slug?: string; uiConfig?: Record<string, unknown> | null };
   };
 }
 
@@ -141,5 +141,12 @@ export interface BookingItem {
   scheduledAt: string;
   addressText: string;
   serviceDetails?: Record<string, unknown> | null;
-  service: { name: string };
+  issuePhotoUrls?: string[];
+  completionPhotoUrls?: string[];
+  completionProof?: Record<string, unknown> | null;
+  quoteItems?: Array<{ label: string; qty: number; unitPrice: number }> | null;
+  service: {
+    name: string;
+    category?: { slug?: string; name?: string; uiConfig?: Record<string, unknown> | null } | null;
+  };
 }

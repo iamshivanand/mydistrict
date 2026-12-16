@@ -46,6 +46,7 @@ export const CreateCategorySchema = z.object({
   icon: z.string().max(80).optional(),
   requiresLocation: z.boolean().default(false),
   requiresCertificate: z.boolean().default(false),
+  uiConfig: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 export type CreateCategoryInput = z.infer<typeof CreateCategorySchema>;
 
@@ -57,6 +58,7 @@ export const UpdateCategorySchema = z
     requiresLocation: z.boolean().optional(),
     requiresCertificate: z.boolean().optional(),
     active: z.boolean().optional(),
+    uiConfig: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .refine((d) => Object.values(d).some((v) => v !== undefined), {
     message: "At least one field is required",

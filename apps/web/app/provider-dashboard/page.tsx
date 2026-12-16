@@ -5,6 +5,9 @@ import { api, API_FILES, getStoredToken } from "../../lib/api";
 import { SkillCard, type SkillCredentialItem } from "../components/SkillCard";
 import { FlyerStudio } from "../components/FlyerStudio";
 import { ServiceDetailsBadges } from "../components/ServiceSpecificUI";
+import { ItemizedQuoteBuilder } from "../components/service-modules/ItemizedQuoteBuilder";
+import { CompletionProofCard } from "../components/service-modules/CompletionProofCard";
+import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { useRealtime } from "../../lib/useRealtime";
 
@@ -78,6 +81,8 @@ interface ProviderBooking {
   recipientName?: string | null;
   recipientPhone?: string | null;
   issuePhotoUrls?: string[];
+  completionPhotoUrls?: string[];
+  completionProof?: Record<string, unknown> | null;
   quoteApprovalStatus?: string;
   quoteProposedPrice?: number | null;
   warrantyClaimedAt?: string | null;
@@ -86,7 +91,7 @@ interface ProviderBooking {
   serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText: string;
-  service: { name: string };
+  service: { name: string; category?: { id: string; name: string; slug: string; uiConfig?: Record<string, unknown> | null } | null };
   consumer?: { name?: string | null; phone: string };
 }
 
@@ -826,28 +831,39 @@ export default function ProviderDashboardPage() {
                   )}
                 </div>
 
-                {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
-                    <input
-                      className="input"
-                      type="number"
-                      style={{ maxWidth: 140 }}
-                      placeholder="Estimate ₹"
-                      value={quotePriceByBooking[b.id] ?? ""}
-                      onChange={(e) => setQuotePriceByBooking({ ...quotePriceByBooking, [b.id]: e.target.value })}
-                    />
-                    <input
-                      className="input"
-                      style={{ flex: 1, minWidth: 160 }}
-                      placeholder="Spare parts / work note"
-                      value={quoteNoteByBooking[b.id] ?? ""}
-                      onChange={(e) => setQuoteNoteByBooking({ ...quoteNoteByBooking, [b.id]: e.target.value })}
-                    />
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => proposeQuote(b.id)}>
-                      Send Estimate ({b.quoteApprovalStatus ?? "NONE"})
-                    </button>
-                  </div>
-                )}
+                {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (() => {
+                  const bp = resolveServiceBlueprint(
+                    b.service?.category?.slug,
+                    b.service?.category?.name,
+                    b.service?.category?.uiConfig ?? null
+                  );
+                  return (
+                    <div style={{ display: "grid", gap: 10, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                      {bp.modules.itemizedQuote && (
+                        <ItemizedQuoteBuilder
+                          bookingId={b.id}
+                          partsPresets={bp.partsRates}
+                          baseQuoted={b.priceQuoted}
+                          onSubmitted={() => {
+                            setMsg({ text: "✓ Itemized quote sent to customer!", kind: "ok" });
+                            void loadAll();
+                          }}
+                        />
+                      )}
+                      {b.status === "IN_PROGRESS" && bp.modules.completionProof && (
+                        <CompletionProofCard
+                          mode="provider"
+                          bookingId={b.id}
+                          sopReadings={bp.sopReadings}
+                          existingPhotos={b.completionPhotoUrls ?? []}
+                          existingProof={b.completionProof ?? null}
+                          required={bp.modules.requireCompletionProof}
+                          onSaved={() => void loadAll()}
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {chatId === b.id && (
                   <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", display: "grid", gap: 8 }}>

@@ -2,13 +2,30 @@
 import { useEffect, useState } from "react";
 import {
   computeEstimatedTotal,
+  computeMatrixSubtotal,
   getDefaultProfileValues,
+  resolveServiceBlueprint,
   resolveServiceProfile,
   type ServiceFieldConfig,
   type ServiceUiProfile,
-} from "../../lib/serviceProfiles";
+} from "@mydistrict/shared-types";
+import { PhotoCaptureModule } from "./service-modules/PhotoCaptureModule";
+import { PartsRateSheetModule } from "./service-modules/PartsRateSheetModule";
+import { ScopeMatrixModule } from "./service-modules/ScopeMatrixModule";
+import { RouteAccessModule, type RouteAccessValue } from "./service-modules/RouteAccessModule";
+import { SchedulePlannerModule, type SchedulePlannerValue } from "./service-modules/SchedulePlannerModule";
+import { ResponsibilityChecklistModule } from "./service-modules/ResponsibilityChecklistModule";
+import { ServiceOverlayPanel } from "./service-modules/ServiceOverlays";
 
-export type ServiceSpecs = Record<string, string | number | boolean>;
+export type ServiceSpecs = Record<string, unknown>;
+
+function toScalarRecord(specs: ServiceSpecs): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(specs)) {
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") out[k] = v;
+  }
+  return out;
+}
 
 function storageKey(slug: string) {
   return `md_service_specs:${slug}`;
@@ -43,10 +60,60 @@ function FieldRenderer({
   onChange,
 }: {
   field: ServiceFieldConfig;
-  value: string | number | boolean;
+  value: unknown;
   accent: string;
   onChange: (next: string | number | boolean) => void;
 }) {
+  if (field.type === "multi_chips" && field.options) {
+    const selected = String(value ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    return (
+      <div>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 6 }}>{field.label}</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {field.options.map((opt) => {
+            const active = selected.includes(opt.value);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  const next = active ? selected.filter((x) => x !== opt.value) : [...selected, opt.value];
+                  onChange(next.join(", "));
+                }}
+                style={{
+                  padding: "6px 11px",
+                  borderRadius: 999,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  border: active ? `1.5px solid ${accent}` : "1px solid #cbd5e1",
+                  background: active ? accent : "#ffffff",
+                  color: active ? "#ffffff" : "#1e293b",
+                }}
+              >
+                {active ? "✓ " : ""}{opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (field.type === "dimensions") {
+    return (
+      <div>
+        <label className="field-label">{field.label}</label>
+        <input
+          className="input"
+          value={String(value ?? "")}
+          placeholder={field.placeholder ?? "e.g. 10x12"}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </div>
+    );
+  }
+
   if (field.type === "chips" && field.options) {
     return (
       <div>
@@ -188,7 +255,7 @@ export function ServiceDiscoveryHelper({
   }, [profile.slug]);
 
   const baseRate = selectedService?.basePrice ?? category.services[0]?.basePrice ?? 299;
-  const estimated = computeEstimatedTotal(baseRate, profile, specs);
+  const estimated = computeEstimatedTotal(baseRate, profile, toScalarRecord(specs));
 
   function updateField(key: string, val: string | number | boolean) {
     const next = { ...specs, [key]: val };
@@ -306,27 +373,45 @@ export function ServiceDiscoveryHelper({
 export function ServiceBookingCustomizer({
   categorySlug,
   categoryName,
+  categoryUiConfig,
   serviceName,
   basePrice,
   value,
   onChange,
+  photos = [],
+  onPhotosChange,
+  savedMeasurements,
 }: {
   categorySlug?: string | null;
   categoryName?: string | null;
+  categoryUiConfig?: Record<string, unknown> | null;
   serviceName?: string | null;
   basePrice: number;
   value: ServiceSpecs;
   onChange: (next: ServiceSpecs) => void;
+  photos?: File[];
+  onPhotosChange?: (next: File[]) => void;
+  savedMeasurements?: Record<string, string | number> | null;
 }) {
   const profile = resolveServiceProfile(categorySlug, categoryName, serviceName);
+  const blueprint = resolveServiceBlueprint(categorySlug, categoryName, categoryUiConfig);
 
   useEffect(() => {
     const loaded = loadSavedSpecs(profile.slug, profile);
-    const est = computeEstimatedTotal(basePrice, profile, loaded);
+    const est = computeEstimatedTotal(basePrice, profile, toScalarRecord(loaded));
     onChange({ ...loaded, estimatedTotal: `₹${est}` });
   }, [profile.slug, basePrice]);
 
-  const estimated = computeEstimatedTotal(basePrice, profile, value);
+  const scopeMatrix = (value.scopeMatrix as Record<string, number> | undefined) ?? {};
+  const matrixSub = computeMatrixSubtotal(blueprint, scopeMatrix);
+  const estimated = computeEstimatedTotal(basePrice, profile, toScalarRecord(value)) + matrixSub;
+
+  function patchValue(partial: ServiceSpecs) {
+    const raw = { ...value, ...partial };
+    const nextMatrixSub = computeMatrixSubtotal(blueprint, (raw.scopeMatrix as Record<string, number> | undefined) ?? {});
+    const nextEst = computeEstimatedTotal(basePrice, profile, toScalarRecord(raw)) + nextMatrixSub;
+    onChange({ ...raw, estimatedTotal: `₹${nextEst}` });
+  }
 
   return (
     <div
@@ -356,42 +441,119 @@ export function ServiceBookingCustomizer({
           accent={profile.accent}
           onChange={(val) => {
             const raw = { ...value, [field.key]: val };
-            const nextEst = computeEstimatedTotal(basePrice, profile, raw);
-            const next = { ...raw, estimatedTotal: `₹${nextEst}` };
-            onChange(next);
             saveSpecs(profile.slug, raw);
+            patchValue({ [field.key]: val });
           }}
         />
       ))}
 
-      <div style={{ fontSize: 11.5, color: "#475569", borderTop: `1px dashed ${profile.border}`, paddingTop: 6 }}>
-        <strong>Included:</strong> {profile.highlights.slice(0, 2).join(" · ")}
-      </div>
+      {blueprint.modules.partsRateSheet && (
+        <PartsRateSheetModule
+          symptoms={blueprint.symptoms}
+          partsRates={blueprint.partsRates}
+          selectedSymptoms={(value.symptoms as string[] | undefined) ?? []}
+          onSymptomsChange={(symptoms) => patchValue({ symptoms })}
+          accent={profile.accent}
+        />
+      )}
+
+      {blueprint.modules.scopeMatrix && (
+        <ScopeMatrixModule
+          title={blueprint.scopeMatrixTitle}
+          items={blueprint.scopeMatrixItems}
+          values={scopeMatrix}
+          onChange={(nextMatrix) => patchValue({ scopeMatrix: nextMatrix })}
+          accent={profile.accent}
+        />
+      )}
+
+      {blueprint.modules.routeAccess && (
+        <RouteAccessModule
+          config={blueprint.routeConfig}
+          value={(value.route as RouteAccessValue | undefined) ?? {}}
+          onChange={(route) => patchValue({ route })}
+          itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+        />
+      )}
+
+      {blueprint.modules.schedulePlanner && (
+        <SchedulePlannerModule
+          mode={blueprint.scheduleMode}
+          value={(value.schedule as SchedulePlannerValue | undefined) ?? {}}
+          onChange={(schedule) => patchValue({ schedule })}
+          accent={profile.accent}
+        />
+      )}
+
+      <ServiceOverlayPanel
+        overlay={blueprint.overlay}
+        value={value}
+        onChange={(nextOverlay) => patchValue(nextOverlay)}
+        savedMeasurements={savedMeasurements}
+      />
+
+      {blueprint.modules.photoCapture && onPhotosChange && (
+        <PhotoCaptureModule
+          prompt={blueprint.photoPrompt}
+          files={photos}
+          onChange={onPhotosChange}
+          accent={profile.accent}
+        />
+      )}
+
+      {blueprint.modules.responsibilityChecklist && (
+        <ResponsibilityChecklistModule
+          providerBrings={blueprint.providerBrings}
+          customerArranges={blueprint.customerArranges}
+        />
+      )}
     </div>
   );
 }
 
 export function ServiceDetailsBadges({ details }: { details?: Record<string, unknown> | null }) {
   if (!details || typeof details !== "object") return null;
-  const entries = Object.entries(details).filter(
-    ([, v]) => v !== undefined && v !== null && v !== "" && v !== false
-  );
-  if (entries.length === 0) return null;
+  const chips: Array<{ key: string; label: string; text: string }> = [];
+
+  for (const [k, v] of Object.entries(details)) {
+    if (v === undefined || v === null || v === "" || v === false) continue;
+    if (k === "scopeMatrix" && typeof v === "object") {
+      const items = Object.entries(v as Record<string, number>).filter(([, qty]) => qty > 0);
+      if (items.length > 0) {
+        chips.push({ key: k, label: "Scope", text: items.map(([item, qty]) => `${item} ×${qty}`).join(", ") });
+      }
+    } else if (k === "route" && typeof v === "object") {
+      const r = v as RouteAccessValue;
+      const parts = [r.dropAddress && `To: ${r.dropAddress}`, r.approxKm && `${r.approxKm} km`, r.vehicleClass].filter(Boolean);
+      if (parts.length > 0) chips.push({ key: k, label: "Route", text: parts.join(" · ") });
+    } else if (k === "schedule" && typeof v === "object") {
+      const s = v as SchedulePlannerValue;
+      const parts = [s.days?.length ? s.days.join("/") : "", s.shift, s.isTrial ? "Trial" : ""].filter(Boolean);
+      if (parts.length > 0) chips.push({ key: k, label: "Schedule", text: parts.join(" · ") });
+    } else if (k === "measurements" && typeof v === "object") {
+      const m = Object.entries(v as Record<string, string>).filter(([, val]) => val).map(([mk, mv]) => `${mk}:${mv}`);
+      if (m.length > 0) chips.push({ key: k, label: "Measurements", text: m.join(", ") });
+    } else if (Array.isArray(v)) {
+      if (v.length > 0) chips.push({ key: k, label: k, text: v.join(", ") });
+    } else if (typeof v !== "object") {
+      const label = k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+      chips.push({ key: k, label, text: v === true ? "Yes" : String(v) });
+    }
+  }
+
+  if (chips.length === 0) return null;
 
   return (
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-      {entries.map(([k, v]) => {
-        const label = k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
-        return (
-          <span
-            key={k}
-            className="pill"
-            style={{ background: "#f1f5f9", color: "#334155", fontSize: 11.5, border: "1px solid #cbd5e1" }}
-          >
-            {label}: <strong>{v === true ? "Yes" : String(v)}</strong>
-          </span>
-        );
-      })}
+      {chips.map((c) => (
+        <span
+          key={c.key}
+          className="pill"
+          style={{ background: "#f1f5f9", color: "#334155", fontSize: 11.5, border: "1px solid #cbd5e1" }}
+        >
+          {c.label}: <strong>{c.text}</strong>
+        </span>
+      ))}
     </div>
   );
 }

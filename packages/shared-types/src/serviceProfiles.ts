@@ -1,4 +1,4 @@
-export type ServiceFieldType = "chips" | "counter" | "select" | "toggle" | "text";
+export type ServiceFieldType = "chips" | "counter" | "select" | "toggle" | "text" | "multi_chips" | "dimensions";
 
 export interface ServiceFieldOption {
   label: string;
@@ -1161,6 +1161,234 @@ const PROFILES: Record<string, ServiceUiProfile> = {
       },
     ],
   },
+  "car-mechanic-roadside": {
+    slug: "car-mechanic-roadside",
+    icon: "🚘",
+    accent: "#dc2626",
+    softBg: "#fef2f2",
+    border: "#fecaca",
+    tagline: "Doorstep car jumpstart, puncture rescue & periodic servicing.",
+    estimatorLabel: "Car Rescue & Service Customizer",
+    highlights: ["24×7 roadside assistance", "Battery & alternator check", "Genuine oil/filter options"],
+    prepTips: ["Share car model & fuel type", "Turn on hazard lights if roadside"],
+    recommendedUrgent: true,
+    fields: [
+      { key: "fuelType", label: "Fuel Type", type: "chips", defaultValue: "Petrol", options: [{ label: "Petrol", value: "Petrol" }, { label: "Diesel", value: "Diesel", priceDelta: 150 }, { label: "CNG", value: "CNG", priceDelta: 100 }] },
+      { key: "carModel", label: "Car Model", type: "text", defaultValue: "", placeholder: "e.g. Swift Dzire / Creta" },
+    ],
+  },
+  "driver-on-demand": {
+    slug: "driver-on-demand",
+    icon: "🧑‍✈️",
+    accent: "#2563eb",
+    softBg: "#eff6ff",
+    border: "#bfdbfe",
+    tagline: "DL-verified local & outstation drivers for your personal car.",
+    estimatorLabel: "Driver Shift Customizer",
+    highlights: ["Verified commercial/LMV license", "Automatic & manual trained", "Transparent overtime rate"],
+    prepTips: ["Keep RC, Insurance & PUC in glovebox"],
+    fields: [
+      { key: "transmission", label: "Transmission", type: "chips", defaultValue: "Manual", options: [{ label: "Manual", value: "Manual" }, { label: "Automatic", value: "Automatic", priceDelta: 100 }] },
+      { key: "hours", label: "Duty Hours", type: "counter", defaultValue: 4, min: 2, max: 14, unitPriceDelta: 120 },
+    ],
+  },
+  "gardening-lawn-care": {
+    slug: "gardening-lawn-care",
+    icon: "🌿",
+    accent: "#16a34a",
+    softBg: "#f0fdf4",
+    border: "#bbf7d0",
+    tagline: "Lawn mowing, terrace garden upkeep, repotting & organic manure.",
+    estimatorLabel: "Garden & Terrace Care Customizer",
+    highlights: ["Clean trimming & waste bagging", "Seasonal flowering care"],
+    prepTips: ["Keep water hose accessible"],
+    fields: [
+      { key: "gardenSize", label: "Garden / Terrace Size", type: "chips", defaultValue: "Small Balcony", options: [{ label: "Small Balcony", value: "Small Balcony" }, { label: "Medium Terrace", value: "Medium Terrace", priceDelta: 250 }, { label: "Full Lawn", value: "Full Lawn", priceDelta: 600 }] },
+    ],
+  },
+  "pet-grooming-vet": {
+    slug: "pet-grooming-vet",
+    icon: "🐾",
+    accent: "#d97706",
+    softBg: "#fffbeb",
+    border: "#fde68a",
+    tagline: "Gentle doorstep bath, nail trim, de-shedding & vet checkups.",
+    estimatorLabel: "Pet Care Customizer",
+    highlights: ["Pet-safe herbal shampoos", "Stress-free home grooming"],
+    prepTips: ["Keep vaccination card handy for vet visits"],
+    fields: [
+      { key: "petType", label: "Pet Size", type: "chips", defaultValue: "Small Dog / Cat", options: [{ label: "Small Dog / Cat", value: "Small Dog / Cat" }, { label: "Medium Breed", value: "Medium Breed", priceDelta: 200 }, { label: "Large Breed", value: "Large Breed", priceDelta: 400 }] },
+    ],
+  },
+  "yoga-fitness-trainer": {
+    slug: "yoga-fitness-trainer",
+    icon: "🧘",
+    accent: "#0d9488",
+    softBg: "#f0fdfa",
+    border: "#99f6e4",
+    tagline: "Certified yoga, weight-loss & senior mobility coaches at home.",
+    estimatorLabel: "Fitness Coaching Customizer",
+    highlights: ["Personalized routine", "Trial session available"],
+    prepTips: ["Keep yoga mat & ventilated space ready"],
+    fields: [
+      { key: "goal", label: "Focus Goal", type: "chips", defaultValue: "General Wellness", options: [{ label: "General Wellness", value: "General Wellness" }, { label: "Weight Loss", value: "Weight Loss" }, { label: "Senior / Rehab", value: "Senior / Rehab", priceDelta: 100 }] },
+    ],
+  },
+  "home-lab-diagnostics": {
+    slug: "home-lab-diagnostics",
+    icon: "🧪",
+    accent: "#0284c7",
+    softBg: "#f0f9ff",
+    border: "#bae6fd",
+    tagline: "Hygienic morning blood & urine sample collection from home.",
+    estimatorLabel: "Lab Sample Pickup Customizer",
+    highlights: ["Sterile sealed vacutainers", "Digital report on WhatsApp/Email"],
+    prepTips: ["Observe 8–12 hr fasting if ordered by doctor"],
+    fields: [
+      { key: "fasting", label: "Morning Fasting Slot (6–9 AM)", type: "toggle", defaultValue: true },
+      { key: "patients", label: "Patients Count", type: "counter", defaultValue: 1, min: 1, max: 5, unitPriceDelta: 150 },
+    ],
+  },
+  "interior-false-ceiling": {
+    slug: "interior-false-ceiling",
+    icon: "🏛️",
+    accent: "#7c3aed",
+    softBg: "#f5f3ff",
+    border: "#ddd6fe",
+    tagline: "POP/Gypsum false ceiling, fluted panels & modular consultation.",
+    estimatorLabel: "Interior Scope & Measurement",
+    highlights: ["Laser-leveled framing", "Milestone BOQ approval"],
+    prepTips: ["Share room dimensions & inspiration photo"],
+    fields: [
+      { key: "dimensions", label: "Approx Area (L × W ft)", type: "dimensions", defaultValue: "10x12", unitPriceDelta: 35, placeholder: "e.g. 10x12" },
+    ],
+  },
+  "welding-glass-fabrication": {
+    slug: "welding-glass-fabrication",
+    icon: "🔥",
+    accent: "#b45309",
+    softBg: "#fffbeb",
+    border: "#fde68a",
+    tagline: "Gate hinge welding, balcony safety grill & toughened glass work.",
+    estimatorLabel: "Welding & Fabrication Customizer",
+    highlights: ["On-site arc welding", "Heavy-gauge material options"],
+    prepTips: ["Provide nearby 16A power socket"],
+    fields: [
+      { key: "dimensions", label: "Grill / Glass Size (L × H ft)", type: "dimensions", defaultValue: "4x6", unitPriceDelta: 25, placeholder: "e.g. 4x6" },
+    ],
+  },
+  "generator-dg-repair": {
+    slug: "generator-dg-repair",
+    icon: "⚙️",
+    accent: "#475569",
+    softBg: "#f8fafc",
+    border: "#cbd5e1",
+    tagline: "Commercial & home DG set servicing, AVR repair & AMC.",
+    estimatorLabel: "Generator / DG Customizer",
+    highlights: ["Load bank & voltage test", "Genuine filter kits"],
+    prepTips: ["Share DG kVA rating & fault symptoms"],
+    fields: [
+      { key: "kva", label: "DG Capacity", type: "chips", defaultValue: "5-15 kVA", options: [{ label: "5-15 kVA", value: "5-15 kVA" }, { label: "20-62.5 kVA", value: "20-62.5 kVA", priceDelta: 500 }, { label: "82+ kVA", value: "82+ kVA", priceDelta: 1200 }] },
+    ],
+  },
+  "agri-equipment-spray": {
+    slug: "agri-equipment-spray",
+    icon: "🌾",
+    accent: "#15803d",
+    softBg: "#f0fdf4",
+    border: "#bbf7d0",
+    tagline: "Power sprayer, rotavator & farm equipment hire by bigha/hour.",
+    estimatorLabel: "Farm Service Customizer",
+    highlights: ["On-time field arrival", "Transparent per-bigha rate"],
+    prepTips: ["Share farm landmark & water source"],
+    fields: [
+      { key: "bigha", label: "Area (Bigha)", type: "counter", defaultValue: 2, min: 1, max: 30, unitPriceDelta: 200 },
+    ],
+  },
+  "mehndi-saree-draping": {
+    slug: "mehndi-saree-draping",
+    icon: "🌺",
+    accent: "#be185d",
+    softBg: "#fdf2f8",
+    border: "#fbcfe8",
+    tagline: "Organic bridal mehndi & neat pleated saree/lehenga draping.",
+    estimatorLabel: "Mehndi & Draping Customizer",
+    highlights: ["100% natural chemical-free henna", "Home visit on function day"],
+    prepTips: ["Wash hands without oil/lotion before mehndi"],
+    fields: [
+      { key: "package", label: "Package", type: "chips", defaultValue: "Guest Mehndi", options: [{ label: "Guest Mehndi", value: "Guest Mehndi" }, { label: "Bridal Full", value: "Bridal Full", priceDelta: 2000 }, { label: "Saree Draping", value: "Saree Draping", priceDelta: 300 }] },
+    ],
+  },
+  "water-tanker-jars": {
+    slug: "water-tanker-jars",
+    icon: "🚛",
+    accent: "#0284c7",
+    softBg: "#f0f9ff",
+    border: "#bae6fd",
+    tagline: "Sealed 20L RO drinking jars & 3,000L/5,000L emergency tankers.",
+    estimatorLabel: "Water Delivery Customizer",
+    highlights: ["Hygienic TDS-tested water", "Scheduled daily or urgent drop"],
+    prepTips: ["Keep empty jars ready for exchange"],
+    fields: [
+      { key: "jars", label: "20L Jars / Tankers", type: "counter", defaultValue: 2, min: 1, max: 20, unitPriceDelta: 35 },
+    ],
+  },
+  "legal-notary-ca": {
+    slug: "legal-notary-ca",
+    icon: "⚖️",
+    accent: "#334155",
+    softBg: "#f8fafc",
+    border: "#cbd5e1",
+    tagline: "Rent agreements, affidavits, ITR/GST filing & property doc review.",
+    estimatorLabel: "Legal & Tax Filing Customizer",
+    highlights: ["Verified local advocate / CA", "Clear checklist & ack receipt"],
+    prepTips: ["Keep Aadhaar, PAN & supporting papers ready"],
+    fields: [
+      { key: "docType", label: "Document / Filing Type", type: "chips", defaultValue: "Rent Agreement", options: [{ label: "Rent Agreement", value: "Rent Agreement" }, { label: "ITR / GST Filing", value: "ITR / GST Filing", priceDelta: 300 }, { label: "Affidavit / Notary", value: "Affidavit / Notary" }] },
+    ],
+  },
+  "security-guards-bouncers": {
+    slug: "security-guards-bouncers",
+    icon: "🛡️",
+    accent: "#1e293b",
+    softBg: "#f1f5f9",
+    border: "#cbd5e1",
+    tagline: "Uniformed guards & event bouncers for weddings, shops & societies.",
+    estimatorLabel: "Security Staffing Customizer",
+    highlights: ["ID-verified trained personnel", "Uniformed 8h / 12h shifts"],
+    prepTips: ["Specify gate count & shift timings"],
+    fields: [
+      { key: "guards", label: "Guards Count", type: "counter", defaultValue: 2, min: 1, max: 20, unitPriceDelta: 700 },
+    ],
+  },
+  "music-dance-hobby-tutor": {
+    slug: "music-dance-hobby-tutor",
+    icon: "🎸",
+    accent: "#9333ea",
+    softBg: "#faf5ff",
+    border: "#e9d5ff",
+    tagline: "Home guitar, vocal, classical/bollywood dance & sketching tutors.",
+    estimatorLabel: "Hobby Tutor Customizer",
+    highlights: ["Beginner to graded levels", "Trial class option"],
+    prepTips: ["Keep instrument or practice space ready"],
+    fields: [
+      { key: "discipline", label: "Art Form", type: "chips", defaultValue: "Guitar / Keyboard", options: [{ label: "Guitar / Keyboard", value: "Guitar / Keyboard" }, { label: "Vocal / Classical", value: "Vocal / Classical" }, { label: "Dance / Drawing", value: "Dance / Drawing" }] },
+    ],
+  },
+  "scrap-kabadiwala-pickup": {
+    slug: "scrap-kabadiwala-pickup",
+    icon: "♻️",
+    accent: "#15803d",
+    softBg: "#f0fdf4",
+    border: "#bbf7d0",
+    tagline: "Doorstep digital-scale scrap pickup with instant UPI payout to you.",
+    estimatorLabel: "Scrap & E-Waste Pickup",
+    highlights: ["Certified digital weighing scale", "Instant UPI / Cash payment to you"],
+    prepTips: ["Keep paper, metal & e-waste separated"],
+    fields: [
+      { key: "scrapNote", label: "Items Summary", type: "text", defaultValue: "", placeholder: "e.g. 15 kg newspapers, old cooler" },
+    ],
+  },
 };
 
 export function resolveServiceProfile(
@@ -1256,6 +1484,18 @@ export function computeEstimatedTotal(
       total += (n - (field.min ?? 1)) * field.unitPriceDelta;
     } else if (field.type === "toggle" && field.unitPriceDelta && val === true) {
       total += field.unitPriceDelta;
+    } else if (field.type === "multi_chips" && field.options) {
+      const selected = Array.isArray(val) ? val : String(val || "").split(",").map((s) => s.trim()).filter(Boolean);
+      for (const s of selected) {
+        const opt = field.options.find((o) => o.value === s);
+        if (opt?.priceDelta) total += opt.priceDelta;
+      }
+    } else if (field.type === "dimensions" && field.unitPriceDelta) {
+      const m = String(val || "").toLowerCase().match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/);
+      if (m) {
+        const area = Math.max(1, Number(m[1]) * Number(m[2]));
+        total += Math.round(area * field.unitPriceDelta);
+      }
     }
   }
   return Math.max(0, Math.round(total));

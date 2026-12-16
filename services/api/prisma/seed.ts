@@ -330,6 +330,156 @@ const BAREILLY_CATEGORIES: SeedCategory[] = [
       { name: "Bareilly–Delhi / Lucknow Cab Drop", basePrice: 3499, unit: "trip" },
     ],
   },
+  // ---- 16 Future High-Demand District Categories (indices 33..48) ----
+  {
+    name: "Car Mechanic & Roadside Rescue",
+    slug: "car-mechanic-roadside",
+    icon: "🚘",
+    services: [
+      { name: "Car Battery Jumpstart & Rescue", basePrice: 399, unit: "visit" },
+      { name: "Doorstep Car Oil & Filter Service", basePrice: 1499, unit: "car" },
+      { name: "Flat Tyre & Emergency Check", basePrice: 299, unit: "visit" },
+    ],
+  },
+  {
+    name: "Driver on Demand",
+    slug: "driver-on-demand",
+    icon: "🧑‍✈️",
+    services: [
+      { name: "City Driver Shift (4 Hrs)", basePrice: 449, unit: "shift" },
+      { name: "Full-Day Personal Driver (10 Hrs)", basePrice: 899, unit: "day" },
+      { name: "Outstation Driver (Per Day)", basePrice: 1199, unit: "day" },
+    ],
+  },
+  {
+    name: "Gardening & Lawn Care",
+    slug: "gardening-lawn-care",
+    icon: "🌿",
+    services: [
+      { name: "Terrace / Balcony Garden Cleanup", basePrice: 499, unit: "visit" },
+      { name: "Lawn Mowing & Hedge Trim", basePrice: 699, unit: "visit" },
+    ],
+  },
+  {
+    name: "Pet Grooming & Vet Visit",
+    slug: "pet-grooming-vet",
+    icon: "🐾",
+    services: [
+      { name: "Doorstep Dog Bath & Nail Trim", basePrice: 699, unit: "pet" },
+      { name: "Home Vet Checkup & Vaccination", basePrice: 599, unit: "visit" },
+    ],
+  },
+  {
+    name: "Yoga & Fitness Trainer",
+    slug: "yoga-fitness-trainer",
+    icon: "🧘",
+    services: [
+      { name: "1-on-1 Home Yoga Trial Session", basePrice: 349, unit: "session" },
+      { name: "Monthly Morning Yoga (20 Sessions)", basePrice: 3999, unit: "month" },
+    ],
+  },
+  {
+    name: "Home Lab & Blood Sample Pickup",
+    slug: "home-lab-diagnostics",
+    icon: "🧪",
+    requiresCertificate: true,
+    services: [
+      { name: "Full Body Health Checkup (CBC+Sugar+Lipid)", basePrice: 799, unit: "person" },
+      { name: "Thyroid / HbA1c Home Sample Pickup", basePrice: 399, unit: "person" },
+    ],
+  },
+  {
+    name: "Interior & False Ceiling",
+    slug: "interior-false-ceiling",
+    icon: "🏛️",
+    services: [
+      { name: "Interior Site Measurement & Estimate", basePrice: 299, unit: "visit" },
+      { name: "POP / Gypsum False Ceiling (100 sq.ft)", basePrice: 4500, unit: "100sqft" },
+    ],
+  },
+  {
+    name: "Welding, Grill & Glass Work",
+    slug: "welding-glass-fabrication",
+    icon: "🔥",
+    services: [
+      { name: "Gate Hinge / Grill On-Site Welding", basePrice: 399, unit: "visit" },
+      { name: "Balcony Safety Mesh / Glass Fit", basePrice: 699, unit: "visit" },
+    ],
+  },
+  {
+    name: "Generator & DG Repair",
+    slug: "generator-dg-repair",
+    icon: "⚙️",
+    services: [
+      { name: "DG Set Troubleshooting & AVR Check", basePrice: 599, unit: "visit" },
+      { name: "Periodic Diesel Generator Service", basePrice: 1299, unit: "unit" },
+    ],
+  },
+  {
+    name: "Agri Equipment & Farm Spray",
+    slug: "agri-equipment-spray",
+    icon: "🌾",
+    services: [
+      { name: "Power Sprayer Crop Service (Per Bigha)", basePrice: 250, unit: "bigha" },
+      { name: "Tractor Rotavator / Tilling (Per Hour)", basePrice: 700, unit: "hour" },
+    ],
+  },
+  {
+    name: "Mehndi & Saree Draping",
+    slug: "mehndi-saree-draping",
+    icon: "🌺",
+    requiresLocation: true,
+    services: [
+      { name: "Guest Mehndi (Per Hand)", basePrice: 299, unit: "hand" },
+      { name: "Bridal Full Mehndi + Saree Draping", basePrice: 2499, unit: "session" },
+    ],
+  },
+  {
+    name: "Water Tanker & Bulk RO Jars",
+    slug: "water-tanker-jars",
+    icon: "🚛",
+    services: [
+      { name: "20L Sealed RO Jar Delivery (Min 2)", basePrice: 70, unit: "order" },
+      { name: "3,000L Emergency Water Tanker", basePrice: 900, unit: "tanker" },
+    ],
+  },
+  {
+    name: "Notary, Property Docs & CA/ITR",
+    slug: "legal-notary-ca",
+    icon: "⚖️",
+    requiresCertificate: true,
+    services: [
+      { name: "Rent Agreement / Affidavit Drafting", basePrice: 499, unit: "doc" },
+      { name: "ITR / GST Filing Consultation", basePrice: 799, unit: "filing" },
+    ],
+  },
+  {
+    name: "Security Guards & Event Bouncers",
+    slug: "security-guards-bouncers",
+    icon: "🛡️",
+    services: [
+      { name: "Uniformed Security Guard (12h Shift)", basePrice: 899, unit: "shift" },
+      { name: "Event Bouncer Team (2 Guards)", basePrice: 2499, unit: "event" },
+    ],
+  },
+  {
+    name: "Music, Dance & Hobby Tutor",
+    slug: "music-dance-hobby-tutor",
+    icon: "🎸",
+    services: [
+      { name: "Home Guitar / Vocal Trial Class", basePrice: 349, unit: "session" },
+      { name: "Kids Dance / Drawing Home Session", basePrice: 399, unit: "session" },
+    ],
+  },
+  {
+    name: "Kabadiwala, Scrap & E-Waste Pickup",
+    slug: "scrap-kabadiwala-pickup",
+    icon: "♻️",
+    services: [
+      { name: "Doorstep Scrap Pickup (Zero Visit Fee)", basePrice: 0, unit: "pickup" },
+      { name: "Bulk Office / E-Waste Clearance", basePrice: 0, unit: "pickup" },
+    ],
+  },
 ];
 
 const BAREILLY_AREAS = [
@@ -382,6 +532,12 @@ const BAREILLY_PROVIDERS = [
   { phone: "9800001002", owner: "Shubham Tent House", biz: "Shubham Tent, DJ & Decor", catIdx: 30, tier: "WORK_VERIFIED", exp: 10, rating: 4.7, reviews: 31, urgent: false, cred: "Civil Lines Wedding Setup" },
   { phone: "9800001003", owner: "Ramesh Yadav", biz: "Ramesh Tempo & Tata Ace Shifting", catIdx: 31, tier: "WORK_VERIFIED", exp: 7, rating: 4.6, reviews: 28, urgent: true, cred: "Commercial Loader Permit" },
   { phone: "9800001004", owner: "Rohilkhand Travels", biz: "Rohilkhand Local & Outstation Cabs", catIdx: 32, tier: "CERTIFIED_PRO", exp: 12, rating: 4.9, reviews: 56, urgent: true, cred: "All-India Tourist Permit Fleet" },
+  { phone: "9800001005", owner: "Harpreet Auto", biz: "Highway Car Rescue & Mechanic", catIdx: 33, tier: "CERTIFIED_PRO", exp: 10, rating: 4.8, reviews: 38, urgent: true, cred: "Bosch Car Diagnostic Certified" },
+  { phone: "9800001006", owner: "Mahesh Driver", biz: "SafeRide Personal Drivers Bareilly", catIdx: 34, tier: "WORK_VERIFIED", exp: 11, rating: 4.9, reviews: 44, urgent: true, cred: "LMV/Commercial Verified DL" },
+  { phone: "9800001007", owner: "GreenThumb Mali", biz: "Harit Vatika Lawn & Terrace Care", catIdx: 35, tier: "WORK_VERIFIED", exp: 8, rating: 4.7, reviews: 21, urgent: false, cred: "Bareilly Nursery Guild" },
+  { phone: "9800001008", owner: "Dr. Paws Care", biz: "PawPrints Pet Grooming & Vet", catIdx: 36, tier: "CERTIFIED_PRO", exp: 6, rating: 4.9, reviews: 33, urgent: false, cred: "IVRI Bareilly Pet Care" },
+  { phone: "9800001009", owner: "Asha PathLab", biz: "Swasthya Home Lab Diagnostics", catIdx: 38, tier: "CERTIFIED_PRO", exp: 9, rating: 4.9, reviews: 62, urgent: true, cred: "NABL Sample Collection Cert" },
+  { phone: "9800001010", owner: "EcoScrap Bareilly", biz: "GreenBin Digital Kabadiwala", catIdx: 48, tier: "WORK_VERIFIED", exp: 5, rating: 4.8, reviews: 47, urgent: false, cred: "Certified Digital Scale Pickup" },
 ];
 
 export async function seed() {

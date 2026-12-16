@@ -55,7 +55,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
           id: string;
           name: string;
           isCustom?: boolean;
-          category?: { id: string; name: string; slug: string } | null;
+          category?: { id: string; name: string; slug: string; uiConfig?: Record<string, unknown> | null } | null;
         };
         price: number;
       }[];
@@ -94,6 +94,8 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
     recipientPhone: "",
   });
   const [serviceDetails, setServiceDetails] = useState<ServiceSpecs>({});
+  const [bookingPhotos, setBookingPhotos] = useState<File[]>([]);
+  const [savedMeasurements, setSavedMeasurements] = useState<Record<string, string | number> | null>(null);
   const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>([]);
   const [couponCode, setCouponCode] = useState("");
   const [couponInfo, setCouponInfo] = useState<{ code: string; discountAmount: number } | null>(null);
@@ -130,6 +132,12 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
       api()
         .get<{ walletBalance: number }>("/coupons/wallet")
         .then((w) => setWalletBalance(w.walletBalance ?? 0))
+        .catch(() => {});
+      api()
+        .get<{ user?: { savedMeasurements?: Record<string, string | number> | null } }>("/auth/me")
+        .then((m) => {
+          if (m.user?.savedMeasurements) setSavedMeasurements(m.user.savedMeasurements);
+        })
         .catch(() => {});
     }
   }, [id]);
@@ -200,7 +208,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
     const chosen = data?.provider.services.find((s) => s.serviceId === form.serviceId);
     let orderAmount = chosen?.price ?? 0;
     if (chosen) {
-      const { resolveServiceProfile, computeEstimatedTotal } = await import("@mydistrict/shared-types");
+      const { resolveServiceProfile, computeEstimatedTotal, resolveServiceBlueprint, computeMatrixSubtotal } = await import("@mydistrict/shared-types");
       const scalar: Record<string, string | number | boolean> = {};
       for (const [k, v] of Object.entries(serviceDetails)) {
         if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") scalar[k] = v;
@@ -210,6 +218,14 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
         resolveServiceProfile(chosen.service.category?.slug, chosen.service.category?.name),
         scalar
       );
+      const bp = resolveServiceBlueprint(
+        chosen.service.category?.slug,
+        chosen.service.category?.name,
+        chosen.service.category?.uiConfig ?? null
+      );
+      if (serviceDetails.scopeMatrix && typeof serviceDetails.scopeMatrix === "object") {
+        orderAmount += computeMatrixSubtotal(bp, serviceDetails.scopeMatrix as Record<string, number>);
+      }
       const addOnsTotal = (data?.provider.subServices ?? [])
         .filter((sub) => selectedAddOnIds.includes(sub.id))
         .reduce((sum, sub) => sum + sub.price, 0);
@@ -258,6 +274,12 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
         ...(forFamily && form.recipientName.trim() ? { recipientName: form.recipientName.trim() } : {}),
         ...(forFamily && form.recipientPhone.trim() ? { recipientPhone: form.recipientPhone.trim() } : {}),
       });
+      if (bookingPhotos.length > 0 && res.booking?.id) {
+        const fd = new FormData();
+        bookingPhotos.slice(0, 4).forEach((f) => fd.append("photos", f));
+        await api().postForm(`/bookings/${res.booking.id}/photos`, fd).catch(() => {});
+        setBookingPhotos([]);
+      }
       setMsg(
         `Booked! ID ${res.booking.id}. ${
           form.paymentMode === "ONLINE"
@@ -444,10 +466,14 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
                 <ServiceBookingCustomizer
                   categorySlug={chosen.service.category?.slug}
                   categoryName={chosen.service.category?.name}
+                  categoryUiConfig={chosen.service.category?.uiConfig ?? null}
                   serviceName={chosen.service.name}
                   basePrice={chosen.price}
                   value={serviceDetails}
                   onChange={setServiceDetails}
+                  photos={bookingPhotos}
+                  onPhotosChange={setBookingPhotos}
+                  savedMeasurements={savedMeasurements}
                 />
               );
             })()}

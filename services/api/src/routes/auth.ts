@@ -207,14 +207,21 @@ export default async function authRoutes(app: FastifyInstance) {
   });
 
   app.patch("/me", { preHandler: [requireAuth] }, async (req, reply) => {
-    const body = (req.body ?? {}) as { name?: unknown };
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    if (name.length < 2 || name.length > 80) {
+    const body = (req.body ?? {}) as { name?: unknown; savedMeasurements?: unknown };
+    const name = typeof body.name === "string" ? body.name.trim() : undefined;
+    if (name !== undefined && (name.length < 2 || name.length > 80)) {
       return reply.code(400).send({ error: "Name must be between 2 and 80 characters" });
+    }
+    const hasMeas = body.savedMeasurements !== undefined && (body.savedMeasurements === null || typeof body.savedMeasurements === "object");
+    if (name === undefined && !hasMeas) {
+      return reply.code(400).send({ error: "Provide name or savedMeasurements to update" });
     }
     const user = await prisma.user.update({
       where: { id: req.userId! },
-      data: { name },
+      data: {
+        ...(name !== undefined ? { name } : {}),
+        ...(hasMeas ? { savedMeasurements: body.savedMeasurements as never } : {}),
+      },
     });
     return { user };
   });

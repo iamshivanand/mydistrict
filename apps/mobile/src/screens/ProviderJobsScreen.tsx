@@ -11,6 +11,8 @@ import {
   StyleSheet,
 } from "react-native";
 import { api, type SkillCredential } from "../api";
+import { resolveServiceBlueprint } from "@mydistrict/shared-types";
+import { MobileItemizedQuoteBuilder, MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import * as Location from "expo-location";
 import { COLORS } from "../theme";
 
@@ -57,7 +59,9 @@ interface ProviderJob {
   addressText: string;
   lat?: number | null;
   lng?: number | null;
-  service: { name: string };
+  completionPhotoUrls?: string[];
+  completionProof?: Record<string, unknown> | null;
+  service: { name: string; category?: { slug?: string; name?: string; uiConfig?: Record<string, unknown> | null } | null };
   consumer?: { name?: string | null; phone: string };
 }
 
@@ -589,6 +593,42 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
               </TouchableOpacity>
             </View>
           ) : null}
+
+          {["CONFIRMED", "IN_PROGRESS"].includes(j.status) ? (() => {
+            const bp = resolveServiceBlueprint(
+              j.service?.category?.slug,
+              j.service?.category?.name,
+              j.service?.category?.uiConfig ?? null
+            );
+            return (
+              <View>
+                {bp.modules.itemizedQuote ? (
+                  <MobileItemizedQuoteBuilder
+                    bookingId={j.id}
+                    partsPresets={bp.partsRates}
+                    baseQuoted={j.priceQuoted}
+                    onSubmitted={() => {
+                      setMsg("✓ Itemized quote sent!");
+                      loadAll();
+                    }}
+                  />
+                ) : null}
+                {j.status === "IN_PROGRESS" && bp.modules.completionProof ? (
+                  <MobileCompletionProof
+                    mode="provider"
+                    bookingId={j.id}
+                    sopReadings={bp.sopReadings}
+                    existingPhotos={j.completionPhotoUrls ?? []}
+                    existingProof={j.completionProof ?? null}
+                    onSaved={() => {
+                      setMsg("✓ SOP proof saved!");
+                      loadAll();
+                    }}
+                  />
+                ) : null}
+              </View>
+            );
+          })() : null}
         </View>
       )}
       ListFooterComponent={

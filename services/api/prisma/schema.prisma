@@ -100,6 +100,7 @@ model User {
   walletBalance Int        @default(0)
   totpSecret    String?
   totpEnabled   Boolean    @default(false)
+  savedMeasurements Json?
   blockedAt     DateTime?
   blockedReason String?
   createdAt     DateTime   @default(now())
@@ -160,6 +161,7 @@ model ServiceCategory {
   requiresCertificate Boolean   @default(false)
   active              Boolean   @default(true)
   searchTags          String[]  @default([])
+  uiConfig            Json?
   services            Service[]
 }
 
@@ -341,6 +343,8 @@ model Booking {
   recipientName       String?
   recipientPhone      String?
   issuePhotoUrls      String[]      @default([])
+  completionPhotoUrls String[]      @default([])
+  completionProof     Json?
   quoteApprovalStatus String        @default("NONE")
   quoteProposedPrice  Int?
   quoteNote           String?
@@ -594,6 +598,7 @@ model SubscriptionPlan {
   cadence        SubscriptionCadence @default(MONTHLY)
   price          Int
   mealType       String?
+  weeklyMenu     Json?
   active         Boolean             @default(true)
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt

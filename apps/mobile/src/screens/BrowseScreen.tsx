@@ -53,7 +53,7 @@ export function BrowseScreen({ onSelectProvider }: Props) {
   const [sortBy, setSortBy] = useState<"rating" | "price_asc" | "price_desc" | "reviews">("rating");
   const [savedOnly, setSavedOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Record<string, boolean>>({});
-  const [serviceDetails, setServiceDetails] = useState<Record<string, string | number | boolean>>({});
+  const [serviceDetails, setServiceDetails] = useState<Record<string, unknown>>({});
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);

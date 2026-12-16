@@ -13,7 +13,13 @@ import {
 } from "react-native";
 import { api, API_FILES, getTokenSync, ProviderSummary, ReviewItem } from "../api";
 import { ServiceCustomizer } from "../components/ServiceCustomizer";
-import { getDefaultProfileValues, resolveServiceProfile, computeEstimatedTotal } from "@mydistrict/shared-types";
+import {
+  getDefaultProfileValues,
+  resolveServiceProfile,
+  resolveServiceBlueprint,
+  computeEstimatedTotal,
+  computeMatrixSubtotal,
+} from "@mydistrict/shared-types";
 import { getPreferredLocation, setPreferredLocation } from "../cache";
 import { LocationPickerModal } from "../components/LocationPickerModal";
 import { COLORS } from "../theme";
@@ -74,7 +80,7 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const [recipientPhone, setRecipientPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
-  const [serviceDetails, setServiceDetails] = useState<Record<string, string | number | boolean>>({});
+  const [serviceDetails, setServiceDetails] = useState<Record<string, unknown>>({});
   const [selectedAddOns, setSelectedAddOns] = useState<Record<string, boolean>>({});
   const [couponCode, setCouponCode] = useState("");
   const [couponDiscount, setCouponDiscount] = useState(0);
@@ -173,6 +179,13 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const activeProfile = activeService
     ? resolveServiceProfile(activeService.service.category?.slug, activeService.service.category?.name)
     : null;
+  const activeBlueprint = activeService
+    ? resolveServiceBlueprint(
+        activeService.service.category?.slug,
+        activeService.service.category?.name,
+        activeService.service.category?.uiConfig ?? null
+      )
+    : null;
 
   useEffect(() => {
     if (activeProfile) {
@@ -186,9 +199,17 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const addOnsTotal = (activeService?.subServices ?? [])
     .filter((sub) => selectedAddOns[sub.name])
     .reduce((sum, sub) => sum + sub.price, 0);
+  const scalarDetails: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(serviceDetails)) {
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") scalarDetails[k] = v;
+  }
+  const matrixSub =
+    activeBlueprint && serviceDetails.scopeMatrix && typeof serviceDetails.scopeMatrix === "object"
+      ? computeMatrixSubtotal(activeBlueprint, serviceDetails.scopeMatrix as Record<string, number>)
+      : 0;
   const baseEst =
     activeService && activeProfile
-      ? computeEstimatedTotal(activeService.price, activeProfile, serviceDetails)
+      ? computeEstimatedTotal(activeService.price, activeProfile, scalarDetails) + matrixSub
       : activeService?.price ?? 0;
   const finalEstimate = Math.max(0, baseEst + addOnsTotal - couponDiscount);
 
@@ -405,6 +426,7 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
             <ServiceCustomizer
               categorySlug={activeService.service.category?.slug}
               categoryName={activeService.service.category?.name}
+              categoryUiConfig={activeService.service.category?.uiConfig ?? null}
               basePrice={activeService.price}
               values={serviceDetails}
               onChange={setServiceDetails}
