@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { API_FILES } from "../../lib/api";
+import { api, API_FILES } from "../../lib/api";
 
 export interface SkillCredentialItem {
   id: string;
@@ -22,6 +22,8 @@ export interface SkillCardData {
   experienceYears?: number;
   avgRating?: number;
   totalReviews?: number;
+  cardViews?: number;
+  cardShares?: number;
   district?: { name: string } | null;
   services?: { service: { name: string } }[];
   credentials?: SkillCredentialItem[];
@@ -62,21 +64,150 @@ export function SkillCard({
   showShare?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [posterBusy, setPosterBusy] = useState(false);
   const tierKey = provider.skillTier ?? "BASIC";
   const tier = SKILL_TIER_META[tierKey] ?? SKILL_TIER_META.BASIC;
+  const cardCode = provider.skillCardNumber || `MD-PRO-${provider.id.slice(-6).toUpperCase()}`;
   const approvedCreds = (provider.credentials ?? []).filter(
     (c) => !c.status || c.status === "APPROVED"
   );
   const formalCreds = approvedCreds.filter((c) => c.type !== "PRIOR_WORK");
   const priorWork = approvedCreds.filter((c) => c.type === "PRIOR_WORK");
 
+  function getCardUrl(utm?: string) {
+    if (typeof window === "undefined") return "";
+    const base = `${window.location.origin}/card/${cardCode}`;
+    return utm ? `${base}?utm_source=${utm}` : base;
+  }
+
+  function trackShare() {
+    api()
+      .post(`/providers/card/${encodeURIComponent(cardCode)}/track`, { event: "share" })
+      .catch(() => {});
+  }
+
   function copyLink() {
-    if (typeof window === "undefined") return;
-    const url = `${window.location.origin}/providers/${provider.id}#skill-card`;
+    const url = getCardUrl("copy");
+    if (!url) return;
     navigator.clipboard?.writeText(url).then(() => {
       setCopied(true);
+      trackShare();
       setTimeout(() => setCopied(false), 2000);
     });
+  }
+
+  function shareWhatsApp() {
+    const url = getCardUrl("whatsapp");
+    const text = `Check out my Verified Skill Card on MyDistrict (${provider.district?.name ?? "Local District"}):\n★ ${provider.displayName} — ${tier.label}\nBook directly: ${url}`;
+    trackShare();
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  }
+
+  async function shareNative() {
+    const url = getCardUrl("social");
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({
+          title: `${provider.displayName} — MyDistrict Verified Skill Card`,
+          text: `${provider.skillHeadline ?? "Verified Local Pro"} (${tier.label}) on MyDistrict`,
+          url,
+        });
+        trackShare();
+        return;
+      } catch {
+        // User cancelled or unsupported
+      }
+    }
+    copyLink();
+  }
+
+  function downloadPoster() {
+    if (typeof document === "undefined") return;
+    setPosterBusy(true);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1080;
+      canvas.height = 1080;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, "#0f172a");
+      grad.addColorStop(0.65, "#1e3a8a");
+      grad.addColorStop(1, "#1d4ed8");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 1080, 1080);
+
+      // Header badge
+      ctx.fillStyle = "#93c5fd";
+      ctx.font = "bold 26px sans-serif";
+      ctx.fillText("MYDISTRICT VERIFIED SKILL CARD", 72, 96);
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "22px monospace";
+      ctx.fillText(`ID: ${cardCode}`, 72, 134);
+
+      // Tier pill
+      ctx.fillStyle = tier.bg;
+      ctx.beginPath();
+      ctx.roundRect(72, 170, 320, 56, 28);
+      ctx.fill();
+      ctx.fillStyle = tier.color;
+      ctx.font = "bold 26px sans-serif";
+      ctx.fillText(`★ ${tier.label}`, 100, 207);
+
+      // Provider Name
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 64px sans-serif";
+      ctx.fillText(provider.displayName.slice(0, 26), 72, 320);
+
+      if (provider.skillHeadline) {
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "32px sans-serif";
+        ctx.fillText(provider.skillHeadline.slice(0, 48), 72, 376);
+      }
+
+      // Stats box
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.beginPath();
+      ctx.roundRect(72, 430, 936, 120, 20);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 30px sans-serif";
+      const statsLine = `📍 ${provider.district?.name ?? "Local"}   •   ⭐ ${(provider.avgRating ?? 0).toFixed(1)} (${provider.totalReviews ?? 0})   •   🛠️ ${provider.experienceYears ?? 0}+ yrs`;
+      ctx.fillText(statsLine, 104, 500);
+
+      // Services
+      const srvNames = (provider.services ?? []).map((s) => s.service.name).slice(0, 4);
+      if (srvNames.length > 0) {
+        ctx.fillStyle = "#93c5fd";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText("VERIFIED SERVICES", 72, 620);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "30px sans-serif";
+        srvNames.forEach((name, idx) => {
+          ctx.fillText(`✓  ${name}`, 72, 675 + idx * 52);
+        });
+      }
+
+      // Co-branded MyDistrict Footer
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillRect(0, 910, 1080, 170);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 34px sans-serif";
+      ctx.fillText("Verified & Bookable on MyDistrict", 72, 978);
+      ctx.fillStyle = "#93c5fd";
+      ctx.font = "24px monospace";
+      ctx.fillText(getCardUrl("poster"), 72, 1024);
+
+      const link = document.createElement("a");
+      link.download = `mydistrict-skill-card-${cardCode}.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      trackShare();
+    } finally {
+      setPosterBusy(false);
+    }
   }
 
   return (
@@ -249,11 +380,34 @@ export function SkillCard({
         )}
 
         {showShare && (
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #e2e8f0", paddingTop: 10 }}>
-            <span style={{ fontSize: 12, color: "#64748b" }}>Shareable Verified Trade Card</span>
-            <button type="button" className="btn btn-outline btn-sm" onClick={copyLink}>
-              {copied ? "✓ Link Copied" : "Share Skill Card 🔗"}
-            </button>
+          <div style={{ display: "grid", gap: 10, borderTop: "1px solid #e2e8f0", paddingTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <span style={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>
+                Share &amp; Promote Your Verified Skill Card
+              </span>
+              {(provider.cardViews !== undefined || provider.cardShares !== undefined) && (
+                <span style={{ fontSize: 12, color: "#475569" }}>
+                  👁️ {provider.cardViews ?? 0} views • 🔗 {provider.cardShares ?? 0} shares
+                </span>
+              )}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-sm" style={{ background: "#16a34a", color: "#fff" }} onClick={shareWhatsApp}>
+                💬 Share on WhatsApp
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={shareNative}>
+                📱 Share Social
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={downloadPoster} disabled={posterBusy}>
+                {posterBusy ? "Generating…" : "🖼️ Download Poster (PNG)"}
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => window.print()}>
+                🖨️ Print Card / Sticker
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={copyLink}>
+                {copied ? "✓ Link Copied" : "🔗 Copy Link"}
+              </button>
+            </div>
           </div>
         )}
       </div>

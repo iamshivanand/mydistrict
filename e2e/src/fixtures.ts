@@ -462,10 +462,12 @@ export class RunFixtures {
   }> {
     const admin = await this.getAdminSession();
     const slug = this.uniqueSlug(`${prefix}-dist`);
+    const sampleDistricts = ["Bareilly North", "Bareilly Cantt", "Rampur Road", "Nainital Highway", "Pilibhit Road"];
+    const distName = `${sampleDistricts[Math.floor(Math.random() * sampleDistricts.length)]} (${slug.slice(-4)})`;
     const distRes = await this.http.api<{ district: RunCatalog["district"] }>("/catalog/districts", {
       method: "POST",
       token: admin.adminToken,
-      json: { name: `District ${slug}`, state: "Test State", slug },
+      json: { name: distName, state: "Uttar Pradesh", slug },
     });
     assert.equal(
       distRes.status,
@@ -509,13 +511,20 @@ export class RunFixtures {
   }> {
     const admin = await this.getAdminSession();
     const slug = this.uniqueSlug(`${opts?.prefix ?? "e2e"}-cat`);
+    const sampleCats = [
+      { name: "Garden & Terrace Care", icon: "🌿" },
+      { name: "Home Security & Locks", icon: "🔒" },
+      { name: "Modular Kitchen Repair", icon: "🪵" },
+      { name: "Solar & Inverter Care", icon: "☀️" },
+    ];
+    const picked = sampleCats[Math.floor(Math.random() * sampleCats.length)] ?? sampleCats[0]!;
     const catRes = await this.http.api<{ category: RunCatalog["category"] }>("/catalog/categories", {
       method: "POST",
       token: admin.adminToken,
       json: {
-        name: `Cat ${slug}`,
+        name: `${picked.name} (${slug.slice(-4)})`,
         slug,
-        icon: "wrench",
+        icon: picked.icon,
         requiresLocation: opts?.requiresLocation ?? false,
         requiresCertificate: opts?.requiresCertificate ?? false,
       },
@@ -527,13 +536,20 @@ export class RunFixtures {
     );
     const category = catRes.json!.category;
 
+    const sampleSvcs = [
+      "Inspection & General Service",
+      "Standard Repair Service",
+      "Annual Maintenance Service",
+      "Express Visit Service",
+    ];
+    const svcLabel = sampleSvcs[Math.floor(Math.random() * sampleSvcs.length)];
     const svcRes = await this.http.api<{ service: RunCatalog["service"] }>("/catalog/services", {
       method: "POST",
       token: admin.adminToken,
       json: {
-        name: `Service ${this.uniqueSlug("svc")}`,
+        name: `${svcLabel} (${this.uniqueSlug("s").slice(-4)})`,
         categoryId: category.id,
-        description: "E2E test service",
+        description: "Verified doorstep service",
         basePrice: opts?.basePrice ?? 500,
         unit: "visit",
       },

@@ -1,12 +1,15 @@
 "use client";
 import { useState } from "react";
 import { createApiClient } from "@mydistrict/api-client";
+import { setAdminUser, type AdminUserInfo } from "../../lib/api";
 
 const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
 
 export default function AdminLogin() {
-  const [phone, setPhone] = useState("9999999999");
+  const [phone, setPhone] = useState(process.env.NODE_ENV === "production" ? "" : "9999999999");
   const [otp, setOtp] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [needsTotp, setNeedsTotp] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ text: "", type: "" });
@@ -31,14 +34,33 @@ export default function AdminLogin() {
     setLoading(true);
     setMsg({ text: "", type: "" });
     try {
-      const d = await client.post<{ adminToken?: string; token?: string }>("/auth/verify-otp", { phone, otp });
+      const d = await client.post<{ adminToken?: string; token?: string; user?: AdminUserInfo; permissions?: string[] }>(
+        "/auth/verify-otp",
+        { phone, otp, ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}) }
+      );
       const token = d.adminToken ?? d.token ?? "";
-      if (!token) throw new Error("No admin token returned — ensure this phone has ADMIN role.");
+      if (!token) throw new Error("No admin token returned — ensure this phone has a staff or admin role.");
       localStorage.setItem("md_admin_token", token);
-      setMsg({ text: "✓ Logged in as admin! Redirecting…", type: "ok" });
-      setTimeout(() => { window.location.href = "/"; }, 1200);
+      if (d.user) {
+        setAdminUser({ ...d.user, permissions: d.permissions });
+      }
+      setMsg({ text: "✓ Logged in! Redirecting…", type: "ok" });
+      const role = d.user?.role;
+      const target =
+        role === "ONBOARDING_MANAGER"
+          ? "/providers"
+          : role === "EVENT_MANAGER"
+            ? "/events"
+            : role === "SUPPORT_AGENT"
+              ? "/disputes"
+              : "/";
+      setTimeout(() => { window.location.href = target; }, 900);
     } catch (e) {
-      setMsg({ text: `Error: ${(e as Error).message}`, type: "err" });
+      const text = (e as Error).message;
+      if (text.includes("2FA") || text.includes("TOTP_REQUIRED") || text.includes("authenticator")) {
+        setNeedsTotp(true);
+      }
+      setMsg({ text: `Error: ${text}`, type: "err" });
     } finally {
       setLoading(false);
     }
@@ -57,7 +79,13 @@ export default function AdminLogin() {
 
         <div className="login-title">Admin Login</div>
         <div className="login-sub">
-          OTP-based authentication. Dev super-admin: <strong>9999999999</strong> / OTP <strong>123456</strong>
+          {process.env.NODE_ENV === "production" ? (
+            "OTP-based administrator authentication."
+          ) : (
+            <>
+              Super-admin: <strong>9999999999</strong> · Onboarding: <strong>7777777777</strong> · Event Mgr: <strong>7777777771</strong> · Support: <strong>7777777772</strong> · OTP <strong>123456</strong>
+            </>
+          )}
         </div>
 
         {msg.text && (
@@ -93,6 +121,17 @@ export default function AdminLogin() {
                 autoFocus
               />
             </div>
+            {needsTotp && (
+              <div className="form-col" style={{ marginBottom: 12 }}>
+                <label className="form-label">2FA Authenticator Code (6 digits)</label>
+                <input
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="6-digit TOTP code"
+                  maxLength={6}
+                />
+              </div>
+            )}
             <div style={{ display: "flex", gap: 10 }}>
               <button className="btn btn-ghost" onClick={() => setStep(1)} disabled={loading}>
                 ← Back

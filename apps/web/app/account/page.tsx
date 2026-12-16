@@ -36,6 +36,13 @@ export default function AccountPage() {
   const router = useRouter();
   const [user, setUser] = useState<AccountUser | null>(null);
   const [addresses, setAddresses] = useState<SavedAddr[]>([]);
+  const [wallet, setWallet] = useState<{
+    walletBalance: number;
+    referralCode: string | null;
+    referredById: string | null;
+    entries: Array<{ id: string; amount: number; type: string; reason: string; createdAt: string }>;
+  } | null>(null);
+  const [refInput, setRefInput] = useState("");
   const [name, setName] = useState("");
   const [addrForm, setAddrForm] = useState({ label: "Home", addressText: "", pincode: "" });
   const [loading, setLoading] = useState(true);
@@ -44,13 +51,20 @@ export default function AccountPage() {
 
   async function loadAll() {
     try {
-      const [meRes, addrRes] = await Promise.all([
+      const [meRes, addrRes, walletRes] = await Promise.all([
         api().get<{ user: AccountUser }>("/auth/me"),
         api().get<{ addresses: SavedAddr[] }>("/auth/addresses").catch(() => ({ addresses: [] })),
+        api().get<{
+          walletBalance: number;
+          referralCode: string | null;
+          referredById: string | null;
+          entries: Array<{ id: string; amount: number; type: string; reason: string; createdAt: string }>;
+        }>("/coupons/wallet").catch(() => null),
       ]);
       setUser(meRes.user);
       setName(meRes.user?.name ?? "");
       setAddresses(addrRes.addresses ?? []);
+      setWallet(walletRes);
     } catch {
       router.replace("/login?next=/account");
     } finally {
@@ -109,6 +123,20 @@ export default function AccountPage() {
     router.push("/");
   }
 
+  async function applyReferral(e: React.FormEvent) {
+    e.preventDefault();
+    if (!refInput.trim()) return;
+    setMsg(null);
+    try {
+      const res = await api().post<{ message: string }>("/coupons/apply-referral", { code: refInput.trim() });
+      setRefInput("");
+      setMsg({ text: res.message, kind: "ok" });
+      void loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
   if (loading) return <div className="card">Loading your account…</div>;
   if (!user) return null;
 
@@ -145,6 +173,77 @@ export default function AccountPage() {
         </form>
         {msg && (
           <div className={`alert ${msg.kind === "err" ? "alert-err" : "alert-ok"}`}>{msg.text}</div>
+        )}
+      </div>
+
+      {/* Wallet & Referrals + Subscriptions Quick Link */}
+      <div className="card" style={{ display: "grid", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>💰 MyDistrict Wallet &amp; Referrals</h3>
+            <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+              Earn ₹100 wallet credit for every neighbour you refer after their first completed booking.
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span className="pill pill-green" style={{ fontSize: 15, fontWeight: 800 }}>
+              ₹{wallet?.walletBalance ?? 0}
+            </span>
+            <a href="/subscriptions" className="btn btn-outline btn-sm">🔁 My Subscriptions</a>
+          </div>
+        </div>
+
+        {wallet?.referralCode && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", background: "#f8fafc", padding: 10, borderRadius: 10, border: "1px solid var(--border)" }}>
+            <span style={{ fontSize: 13 }}>Your Referral Code:</span>
+            <strong style={{ fontFamily: "monospace", fontSize: 15, color: "#1d4ed8" }}>{wallet.referralCode}</strong>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                void navigator.clipboard?.writeText(wallet.referralCode!);
+                setMsg({ text: "Referral code copied!", kind: "ok" });
+              }}
+            >
+              📋 Copy
+            </button>
+            <a
+              className="btn btn-sm"
+              style={{ background: "#16a34a", color: "#fff" }}
+              href={`https://wa.me/?text=${encodeURIComponent(`Join MyDistrict for verified local services! Use my referral code ${wallet.referralCode} to earn ₹100 credit on your first booking.`)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              💬 Share on WhatsApp
+            </a>
+          </div>
+        )}
+
+        {wallet && !wallet.referredById && (
+          <form onSubmit={applyReferral} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="input"
+              style={{ maxWidth: 220 }}
+              placeholder="Have a referral code?"
+              value={refInput}
+              onChange={(e) => setRefInput(e.target.value.toUpperCase())}
+            />
+            <button type="submit" className="btn btn-outline btn-sm">Apply Code</button>
+          </form>
+        )}
+
+        {(wallet?.entries ?? []).length > 0 && (
+          <div style={{ display: "grid", gap: 6, marginTop: 4 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>RECENT WALLET ACTIVITY</div>
+            {(wallet?.entries ?? []).slice(0, 5).map((en) => (
+              <div key={en.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                <span>{en.reason}</span>
+                <strong style={{ color: en.type === "CREDIT" ? "#15803d" : "#dc2626" }}>
+                  {en.type === "CREDIT" ? "+" : "-"}₹{en.amount}
+                </strong>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 

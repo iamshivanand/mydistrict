@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../lib/api";
 import AdminShell from "../AdminShell";
+import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 
 interface AuditRow {
   id: string;
@@ -15,16 +16,51 @@ interface AuditRow {
 
 export default function AuditLogs() {
   const [logs, setLogs] = useState<AuditRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
 
   useEffect(() => {
     adminApi()
-      .get<{ logs: AuditRow[] }>("/admin/audit-logs")
-      .then((d) => setLogs(d.logs ?? []))
+      .get<{ logs: AuditRow[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/admin/audit-logs?page=1&limit=30")
+      .then((d) => {
+        const rows = d.logs ?? [];
+        setLogs(rows);
+        setPage(d.pagination?.page ?? 1);
+        setHasMore(d.pagination?.hasMore ?? false);
+        setTotal(d.pagination?.total ?? rows.length);
+      })
       .catch((e) => setErr(String(e)))
       .finally(() => setLoading(false));
   }, []);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const d = await adminApi().get<{ logs: AuditRow[]; pagination?: { page: number; hasMore: boolean; total: number } }>(
+        `/admin/audit-logs?page=${nextPage}&limit=30`
+      );
+      const nextRows = d.logs ?? [];
+      setLogs((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...nextRows.filter((x) => !seen.has(x.id))];
+      });
+      setPage(d.pagination?.page ?? nextPage);
+      setHasMore(d.pagination?.hasMore ?? false);
+      if (typeof d.pagination?.total === "number") setTotal(d.pagination.total);
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, page]);
+
+  const sentinelRef = useInfiniteScroll({ hasMore, loadingMore, onLoadMore: loadMore });
 
   return (
     <AdminShell title="Audit Logs" breadcrumb="Security & Compliance">
@@ -33,7 +69,7 @@ export default function AuditLogs() {
       <div className="table-card">
         <div className="table-header">
           <span className="table-title">Recent Admin Actions</span>
-          <span className="table-count">{logs.length}</span>
+          <span className="table-count">{total || logs.length}</span>
         </div>
 
         {loading ? (
@@ -72,6 +108,11 @@ export default function AuditLogs() {
           </table>
         )}
       </div>
+      {(hasMore || loadingMore) && (
+        <div ref={sentinelRef} style={{ textAlign: "center", padding: "14px 0", color: "var(--text-muted)", fontSize: 13 }}>
+          {loadingMore ? "Loading more logs…" : ""}
+        </div>
+      )}
     </AdminShell>
   );
 }

@@ -1,12 +1,14 @@
+import Script from "next/script";
 import "./globals.css";
 import { SiteHeader } from "./components/SiteHeader";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <SiteHeader />
         <main className="main-wrap">{children}</main>
+        <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" />
         <footer className="site-footer">
           <div className="footer-grid">
             <div>

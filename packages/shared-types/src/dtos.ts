@@ -86,6 +86,8 @@ export const ServiceDTOSchema = z.object({
   basePrice: z.number().int(),
   unit: z.string(),
   active: z.boolean().optional(),
+  isCustom: z.boolean().optional(),
+  createdById: z.string().nullable().optional(),
 });
 export type ServiceDTO = z.infer<typeof ServiceDTOSchema>;
 
@@ -229,6 +231,7 @@ export const BookingDTOSchema = z.object({
   priceFinal: z.number().int().nullable().optional(),
   cancelledBy: z.string().nullable().optional(),
   cancelReason: z.string().nullable().optional(),
+  serviceDetails: z.record(z.string(), z.unknown()).nullable().optional(),
   createdAt: IsoDateLikeSchema,
   updatedAt: IsoDateLikeSchema.optional(),
   service: ServiceDTOSchema.optional(),

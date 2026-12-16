@@ -1,7 +1,15 @@
 import { z } from "zod";
 
 // ---- Enums (mirror Prisma) ----
-export const RoleSchema = z.enum(["CONSUMER", "PROVIDER", "ADMIN", "SUPER_ADMIN"]);
+export const RoleSchema = z.enum([
+  "CONSUMER",
+  "PROVIDER",
+  "ONBOARDING_MANAGER",
+  "EVENT_MANAGER",
+  "SUPPORT_AGENT",
+  "ADMIN",
+  "SUPER_ADMIN",
+]);
 export const UserStatusSchema = z.enum(["ACTIVE", "SUSPENDED", "BLOCKED"]);
 export const VerificationStatusSchema = z.enum(["PENDING", "APPROVED", "REJECTED", "SUSPENDED"]);
 export const BookingStatusSchema = z.enum([

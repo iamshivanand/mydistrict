@@ -1,0 +1,15 @@
+:80 {
+  # Route per-district API calls: /d/<district>/api/... -> mydistrict-api-<district>:4000/api/...
+  handle_path /d/bareilly/* {
+    reverse_proxy mydistrict-api-bareilly:4000
+  }
+
+  handle_path /d/moradabad/* {
+    reverse_proxy mydistrict-api-moradabad:4000
+  }
+
+  # Shared Web Frontend (same domain for all districts)
+  handle {
+    reverse_proxy web:3000
+  }
+}

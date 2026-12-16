@@ -26,37 +26,48 @@ export function clearAuthTokens() {
   window.dispatchEvent(new Event("md-auth-change"));
 }
 
+let defaultClient: ReturnType<typeof createApiClient> | null = null;
+
 export function api(token?: string | null) {
-  return createApiClient({
-    baseUrl,
-    getToken: () => token ?? getStoredToken(),
-    onUnauthorized: async () => {
-      if (typeof window === "undefined") return null;
-      const rt = localStorage.getItem(REFRESH_KEY);
-      if (!rt) {
-        clearAuthTokens();
-        return null;
-      }
-      try {
-        const res = await fetch(`${baseUrl}/auth/refresh`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken: rt }),
-        });
-        if (!res.ok) {
+  if (token) {
+    return createApiClient({
+      baseUrl,
+      getToken: () => token,
+    });
+  }
+  if (!defaultClient) {
+    defaultClient = createApiClient({
+      baseUrl,
+      getToken: () => getStoredToken(),
+      onUnauthorized: async () => {
+        if (typeof window === "undefined") return null;
+        const rt = localStorage.getItem(REFRESH_KEY);
+        if (!rt) {
           clearAuthTokens();
           return null;
         }
-        const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
-        if (!data.accessToken) {
-          clearAuthTokens();
+        try {
+          const res = await fetch(`${baseUrl}/auth/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refreshToken: rt }),
+          });
+          if (!res.ok) {
+            clearAuthTokens();
+            return null;
+          }
+          const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
+          if (!data.accessToken) {
+            clearAuthTokens();
+            return null;
+          }
+          saveAuthTokens(data.accessToken, data.refreshToken);
+          return data.accessToken;
+        } catch {
           return null;
         }
-        saveAuthTokens(data.accessToken, data.refreshToken);
-        return data.accessToken;
-      } catch {
-        return null;
-      }
-    },
-  });
+      },
+    });
+  }
+  return defaultClient;
 }

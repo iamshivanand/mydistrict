@@ -4,6 +4,7 @@ import { createApiClient } from "@mydistrict/api-client";
 const TOKEN_KEY = "md_access_token";
 const REFRESH_KEY = "md_refresh_token";
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:4000/api/v1";
+export const API_FILES = API_URL.replace(/\/api\/v1\/?$/, "");
 
 let cachedToken: string | null = null;
 let cachedRefreshToken: string | null = null;
@@ -84,10 +85,11 @@ export interface District {
 export interface ProviderServiceItem {
   serviceId: string;
   price: number;
+  subServices?: Array<{ name: string; price: number }>;
   service: {
     id: string;
     name: string;
-    category?: { id: string; name: string };
+    category?: { id: string; name: string; slug?: string };
   };
 }
 
@@ -116,6 +118,8 @@ export interface ProviderSummary {
   skillTier?: string;
   skillHeadline?: string | null;
   experienceYears?: number;
+  isEmergencyReady?: boolean;
+  pincodeCode?: string | null;
   credentials?: SkillCredential[];
   district?: District;
   services: ProviderServiceItem[];
@@ -124,6 +128,8 @@ export interface ProviderSummary {
 export interface ReviewItem {
   rating: number;
   comment?: string | null;
+  photoUrls?: string[];
+  providerReply?: string | null;
 }
 
 export interface BookingItem {
@@ -134,5 +140,6 @@ export interface BookingItem {
   priceQuoted: number;
   scheduledAt: string;
   addressText: string;
+  serviceDetails?: Record<string, unknown> | null;
   service: { name: string };
 }

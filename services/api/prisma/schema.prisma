@@ -4,12 +4,14 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {
   CONSUMER
   PROVIDER
+  ONBOARDING_MANAGER
+  EVENT_MANAGER
+  SUPPORT_AGENT
   ADMIN
   SUPER_ADMIN
 }
@@ -25,6 +27,11 @@ enum VerificationStatus {
   APPROVED
   REJECTED
   SUSPENDED
+}
+
+enum ProviderType {
+  INDIVIDUAL
+  SHOP
 }
 
 enum BookingStatus {
@@ -87,18 +94,38 @@ model User {
   avatarUrl     String?
   role          Role       @default(CONSUMER)
   status        UserStatus @default(ACTIVE)
+  assignedDistrictIds String[] @default([])
+  referralCode  String?
+  referredById  String?
+  walletBalance Int        @default(0)
+  totpSecret    String?
+  totpEnabled   Boolean    @default(false)
   blockedAt     DateTime?
   blockedReason String?
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
   providerProfile ProviderProfile?
+  favorites       FavoriteProvider[]
+  walletEntries   WalletLedger[]
+  refreshTokens   RefreshToken[]
   bookingsAsConsumer Booking[] @relation("ConsumerBookings")
   bookingsAsProvider Booking[] @relation("ProviderBookings")
   reviewsWritten  Review[] @relation("ReviewsWritten")
   reviewsReceived Review[] @relation("ReviewsReceived")
   auditActions    AuditLog[] @relation("AuditActor")
   addresses       SavedAddress[]
+  notices         DistrictNotice[]
+  organizedEvents CityEvent[]      @relation("OrganizerEvents")
+  eventBookings   EventBooking[]   @relation("UserEventBookings")
+  payouts         PayoutSettlement[] @relation("UserPayouts")
+  disputes        SupportDispute[] @relation("UserDisputes")
+  subscriptionsAsConsumer ServiceSubscription[] @relation("ConsumerSubscriptions")
+  subscriptionsAsProvider ServiceSubscription[] @relation("ProviderSubscriptions")
+  jobRequests     JobRequest[]     @relation("ConsumerJobRequests")
+  jobBids         JobBid[]         @relation("ProviderJobBids")
+
+  @@index([referralCode])
 }
 
 model District {
@@ -110,6 +137,10 @@ model District {
   pincodes  Pincode[]
   providers ProviderProfile[]
   bookings  Booking[]
+  notices   DistrictNotice[]
+  events    CityEvent[]
+  subscriptions ServiceSubscription[]
+  jobRequests JobRequest[]
 }
 
 model Pincode {
@@ -128,6 +159,7 @@ model ServiceCategory {
   requiresLocation    Boolean   @default(false)
   requiresCertificate Boolean   @default(false)
   active              Boolean   @default(true)
+  searchTags          String[]  @default([])
   services            Service[]
 }
 
@@ -138,18 +170,24 @@ model Service {
   category    ServiceCategory @relation(fields: [categoryId], references: [id])
   description String?
   basePrice   Int             @default(0)
-  unit        String          @default("visit")
-  active      Boolean         @default(true)
+  unit           String          @default("visit")
+  active         Boolean         @default(true)
+  isCustom       Boolean         @default(false)
+  approvalStatus String          @default("APPROVED")
+  searchTags     String[]        @default([])
   createdById String?
   createdAt   DateTime        @default(now())
   providerServices ProviderService[]
   bookings    Booking[]
+  subscriptionPlans SubscriptionPlan[]
 }
 
 model ProviderProfile {
   id                String             @id @default(cuid())
   userId            String             @unique
   user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerType      ProviderType       @default(INDIVIDUAL)
+  shopName          String?
   displayName       String
   bio               String?
   addressLine       String
@@ -177,18 +215,43 @@ model ProviderProfile {
   avgRating         Float              @default(0)
   totalReviews      Int                @default(0)
   isAvailable       Boolean            @default(true)
+  isEmergencyReady  Boolean            @default(false)
   workStartHour     Int                @default(9)
   workEndHour       Int                @default(19)
   skillCardNumber   String?            @unique
   experienceYears   Int                @default(0)
   skillHeadline     String?
   skillTier         SkillTier          @default(BASIC)
+  cardViews         Int                @default(0)
+  cardShares        Int                @default(0)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
   services    ProviderService[]
   leaves      ProviderLeave[]
   credentials ProviderCredential[]
+  staff       ProviderStaff[]
+  subscriptionPlans SubscriptionPlan[]
+  flyers      ProviderFlyer[]
+  subServices ProviderSubService[]
+  catalogSuggestions CatalogSuggestion[]
+  favorites   FavoriteProvider[]
+  coveredPincodes String[] @default([])
+  featuredUntil   DateTime?
+}
+
+model ProviderStaff {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  name       String
+  phone      String?
+  roleTitle  String?
+  onLeave    Boolean         @default(false)
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+
+  @@index([providerId])
 }
 
 model ProviderCredential {
@@ -264,20 +327,68 @@ model Booking {
   addressText     String
   lat             Float?
   lng             Float?
+  providerLat     Float?
+  providerLng     Float?
+  locationUpdatedAt DateTime?
   status          BookingStatus @default(REQUESTED)
   paymentMode     PaymentMode   @default(OFFLINE)
   paymentStatus   PaymentStatus @default(PENDING)
   razorpayOrderId String?
-  priceQuoted     Int
-  priceFinal      Int?
-  priceNote       String?
-  completionOtp   String
-  cancelledBy     String?
-  cancelReason    String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  priceQuoted         Int
+  priceFinal          Int?
+  priceNote           String?
+  isUrgent            Boolean       @default(false)
+  recipientName       String?
+  recipientPhone      String?
+  issuePhotoUrls      String[]      @default([])
+  quoteApprovalStatus String        @default("NONE")
+  quoteProposedPrice  Int?
+  quoteNote           String?
+  quoteItems          Json?
+  warrantyUntil       DateTime?
+  warrantyClaimedAt   DateTime?
+  warrantyIssue       String?
+  assignedStaffName   String?
+  serviceDetails      Json?
+  couponCode          String?
+  discountAmount      Int           @default(0)
+  walletUsed          Int           @default(0)
+  completionOtp       String
+  cancelledBy         String?
+  cancelReason        String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
 
-  review Review?
+  review   Review?
+  messages BookingMessage[]
+}
+
+model BookingMessage {
+  id         String   @id @default(cuid())
+  bookingId  String
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  senderId   String
+  senderRole String
+  body       String
+  createdAt  DateTime @default(now())
+
+  @@index([bookingId, createdAt])
+}
+
+model DistrictNotice {
+  id          String    @id @default(cuid())
+  districtId  String?
+  district    District? @relation(fields: [districtId], references: [id])
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  category    String    @default("ALERT")
+  title       String
+  body        String
+  contactInfo String?
+  status      String    @default("PENDING")
+  createdAt   DateTime  @default(now())
+
+  @@index([status, createdAt])
 }
 
 model Review {
@@ -288,9 +399,12 @@ model Review {
   consumer   User     @relation("ReviewsWritten", fields: [consumerId], references: [id])
   providerId String
   provider   User     @relation("ReviewsReceived", fields: [providerId], references: [id])
-  rating     Int
-  comment    String?
-  createdAt  DateTime @default(now())
+  rating        Int
+  comment       String?
+  photoUrls     String[]  @default([])
+  providerReply String?
+  repliedAt     DateTime?
+  createdAt     DateTime  @default(now())
 }
 
 model OtpCode {
@@ -329,4 +443,355 @@ model Notification {
   createdAt DateTime  @default(now())
 
   @@index([userId, createdAt])
+}
+
+enum EventStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+}
+
+enum DisputeStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+model CityEvent {
+  id              String            @id @default(cuid())
+  organizerId     String
+  organizer       User              @relation("OrganizerEvents", fields: [organizerId], references: [id], onDelete: Cascade)
+  districtId      String
+  district        District          @relation(fields: [districtId], references: [id])
+  title           String
+  category        String            @default("MELA")
+  description     String
+  venueName       String
+  addressText     String
+  lat             Float?
+  lng             Float?
+  posterUrl       String?
+  startsAt        DateTime
+  endsAt          DateTime?
+  commissionPct   Int               @default(8)
+  status          EventStatus       @default(PENDING)
+  rejectionReason String?
+  cancelledAt     DateTime?
+  cancelReason    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  tiers           EventTicketTier[]
+  bookings        EventBooking[]
+  gatePasses      EventGatePass[]
+  promos          EventPromoCode[]
+
+  @@index([districtId, status, startsAt])
+}
+
+model EventTicketTier {
+  id         String         @id @default(cuid())
+  eventId    String
+  event      CityEvent      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name       String
+  price      Int
+  totalSeats Int
+  soldSeats  Int            @default(0)
+  bookings   EventBooking[]
+}
+
+model EventBooking {
+  id            String          @id @default(cuid())
+  eventId       String
+  event         CityEvent       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tierId        String
+  tier          EventTicketTier @relation(fields: [tierId], references: [id])
+  userId        String
+  user          User            @relation("UserEventBookings", fields: [userId], references: [id], onDelete: Cascade)
+  quantity      Int             @default(1)
+  totalAmount   Int
+  platformFee   Int             @default(0)
+  organizerNet  Int             @default(0)
+  paymentMode     PaymentMode     @default(ONLINE)
+  paymentStatus   PaymentStatus   @default(PENDING)
+  razorpayOrderId String?
+  holdExpiresAt   DateTime?
+  passCode        String          @unique
+  promoCode       String?
+  discountAmount  Int             @default(0)
+  checkedInCount  Int             @default(0)
+  checkedInAt     DateTime?
+  cancelledAt     DateTime?
+  cancelReason    String?
+  status          String          @default("CONFIRMED")
+  createdAt       DateTime        @default(now())
+
+  @@index([userId, createdAt])
+  @@index([eventId, status])
+  @@index([status, holdExpiresAt])
+}
+
+model EventGatePass {
+  id         String    @id @default(cuid())
+  eventId    String
+  event      CityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  token      String    @unique
+  label      String
+  pinHash    String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  scansCount Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([eventId, createdAt])
+}
+
+model PayoutSettlement {
+  id           String       @id @default(cuid())
+  recipientId  String
+  recipient    User         @relation("UserPayouts", fields: [recipientId], references: [id], onDelete: Cascade)
+  sourceType   String
+  grossAmount  Int
+  platformFee  Int
+  netAmount    Int
+  upiOrBankRef String?
+  status       PayoutStatus @default(PENDING)
+  note         String?
+  settledAt    DateTime?
+  createdAt    DateTime     @default(now())
+
+  @@index([status, createdAt])
+}
+
+enum SubscriptionCadence {
+  DAILY
+  WEEKDAYS
+  WEEKLY
+  MONTHLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  CANCELLED
+}
+
+model SubscriptionPlan {
+  id             String              @id @default(cuid())
+  providerId     String
+  provider       ProviderProfile     @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  serviceId      String?
+  service        Service?            @relation(fields: [serviceId], references: [id])
+  title          String
+  description    String?
+  cadence        SubscriptionCadence @default(MONTHLY)
+  price          Int
+  mealType       String?
+  active         Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  subscriptions  ServiceSubscription[]
+
+  @@index([providerId, active])
+}
+
+model ServiceSubscription {
+  id            String             @id @default(cuid())
+  planId        String
+  plan          SubscriptionPlan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  consumerId    String
+  consumer      User               @relation("ConsumerSubscriptions", fields: [consumerId], references: [id], onDelete: Cascade)
+  providerId    String
+  provider      User               @relation("ProviderSubscriptions", fields: [providerId], references: [id], onDelete: Cascade)
+  districtId    String
+  district      District           @relation(fields: [districtId], references: [id])
+  addressText   String
+  startDate     DateTime           @default(now())
+  pausedUntil   DateTime?
+  status        SubscriptionStatus @default(ACTIVE)
+  whatsappOptIn Boolean            @default(true)
+  notes         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([consumerId, status])
+  @@index([providerId, status])
+}
+
+model ProviderFlyer {
+  id           String          @id @default(cuid())
+  providerId   String
+  provider     ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  templateType String          @default("TIFFIN_MENU")
+  title        String
+  subtitle     String?
+  items        Json
+  accentColor  String          @default("#1e3a8a")
+  whatsappText String?
+  shareCount   Int             @default(0)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([providerId, createdAt])
+}
+
+model ProviderSubService {
+  id          String          @id @default(cuid())
+  providerId  String
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  name        String
+  price       Int
+  unit        String          @default("item")
+  description String?
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+
+  @@index([providerId, active])
+}
+
+model CatalogSuggestion {
+  id             String          @id @default(cuid())
+  providerId     String
+  provider       ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  categoryName   String
+  serviceName    String
+  suggestedPrice Int             @default(299)
+  note           String?
+  status         String          @default("PENDING")
+  createdAt      DateTime        @default(now())
+
+  @@index([status, createdAt])
+}
+
+model JobRequest {
+  id          String   @id @default(cuid())
+  consumerId  String
+  consumer    User     @relation("ConsumerJobRequests", fields: [consumerId], references: [id], onDelete: Cascade)
+  districtId  String
+  district    District @relation(fields: [districtId], references: [id])
+  categoryId  String?
+  title       String
+  description String
+  addressText String
+  pincode     String?
+  budgetMax   Int?
+  photoUrls   String[] @default([])
+  status      String   @default("OPEN")
+  bookingId   String?
+  createdAt   DateTime @default(now())
+  bids        JobBid[]
+
+  @@index([districtId, status, createdAt])
+}
+
+model JobBid {
+  id         String     @id @default(cuid())
+  jobId      String
+  job        JobRequest @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  providerId String
+  provider   User       @relation("ProviderJobBids", fields: [providerId], references: [id], onDelete: Cascade)
+  price      Int
+  etaNote    String?
+  message    String?
+  status     String     @default("PENDING")
+  createdAt  DateTime   @default(now())
+
+  @@unique([jobId, providerId])
+  @@index([jobId, status])
+}
+
+model SupportDispute {
+  id             String        @id @default(cuid())
+  userId         String
+  user           User          @relation("UserDisputes", fields: [userId], references: [id], onDelete: Cascade)
+  bookingId      String?
+  eventBookingId String?
+  subject        String
+  description    String
+  status         DisputeStatus @default(OPEN)
+  resolutionNote String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model FavoriteProvider {
+  id         String          @id @default(cuid())
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime        @default(now())
+
+  @@unique([userId, providerId])
+  @@index([userId])
+}
+
+model EventPromoCode {
+  id          String    @id @default(cuid())
+  eventId     String
+  event       CityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  code        String
+  discountPct Int       @default(0)
+  flatOff     Int       @default(0)
+  maxUses     Int       @default(100)
+  usedCount   Int       @default(0)
+  active      Boolean   @default(true)
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([eventId, code])
+  @@index([eventId])
+}
+
+model Coupon {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  description String?
+  discountPct Int       @default(0)
+  flatOff     Int       @default(0)
+  minOrder    Int       @default(0)
+  maxDiscount Int?
+  maxUses     Int       @default(500)
+  usedCount   Int       @default(0)
+  districtId  String?
+  categoryId  String?
+  active      Boolean   @default(true)
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([active, code])
+}
+
+model WalletLedger {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount    Int
+  type      String
+  reason    String
+  bookingId String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

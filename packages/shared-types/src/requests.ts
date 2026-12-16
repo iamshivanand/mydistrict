@@ -21,6 +21,7 @@ import {
 // ---- Auth ----
 export const SendOtpSchema = z.object({
   phone: z.string().regex(/^[6-9]\d{9}$/, "Enter valid 10-digit Indian mobile number"),
+  mode: z.enum(["signin", "signup"]).optional(),
 });
 export type SendOtpInput = z.infer<typeof SendOtpSchema>;
 
@@ -28,6 +29,8 @@ export const VerifyOtpSchema = z.object({
   phone: SendOtpSchema.shape.phone,
   otp: z.string().length(6),
   name: z.string().min(2).max(80).optional(),
+  mode: z.enum(["signin", "signup"]).optional(),
+  totpCode: z.string().length(6).optional(),
 });
 export type VerifyOtpInput = z.infer<typeof VerifyOtpSchema>;
 
@@ -46,6 +49,20 @@ export const CreateCategorySchema = z.object({
 });
 export type CreateCategoryInput = z.infer<typeof CreateCategorySchema>;
 
+export const UpdateCategorySchema = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    slug: z.string().trim().min(2).max(80).optional(),
+    icon: z.string().max(80).nullable().optional(),
+    requiresLocation: z.boolean().optional(),
+    requiresCertificate: z.boolean().optional(),
+    active: z.boolean().optional(),
+  })
+  .refine((d) => Object.values(d).some((v) => v !== undefined), {
+    message: "At least one field is required",
+  });
+export type UpdateCategoryInput = z.infer<typeof UpdateCategorySchema>;
+
 export const CreateServiceSchema = z.object({
   name: z.string().min(2).max(100),
   categoryId: z.string().cuid(),
@@ -54,6 +71,29 @@ export const CreateServiceSchema = z.object({
   unit: z.string().max(30).default("visit"),
 });
 export type CreateServiceInput = z.infer<typeof CreateServiceSchema>;
+
+export const CreateCustomServiceSchema = z
+  .object({
+    categoryId: optionalCuid,
+    newCategoryName: optionalTrimmedString(80),
+    newCategoryIcon: optionalTrimmedString(16),
+    name: z.string().trim().min(2).max(100),
+    description: optionalTrimmedString(500),
+    basePrice: z.coerce.number().int().min(0).max(1_000_000),
+    unit: z.string().trim().min(1).max(30).default("visit"),
+    durationMin: z.coerce.number().int().min(10).max(1440).optional(),
+  })
+  .refine((d) => Boolean(d.categoryId || d.newCategoryName), {
+    message: "Select a category or enter a new category name",
+  });
+export type CreateCustomServiceInput = z.infer<typeof CreateCustomServiceSchema>;
+
+export const ReviewCatalogSuggestionSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+  basePrice: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  unit: optionalTrimmedString(30),
+});
+export type ReviewCatalogSuggestionInput = z.infer<typeof ReviewCatalogSuggestionSchema>;
 
 export const UpdateServiceSchema = z
   .object({
@@ -90,6 +130,8 @@ export type CreatePincodeInput = z.infer<typeof CreatePincodeSchema>;
 
 // ---- Provider onboarding & management ----
 export const OnboardProviderSchema = z.object({
+  providerType: z.enum(["INDIVIDUAL", "SHOP"]).default("INDIVIDUAL"),
+  shopName: optionalTrimmedString(100),
   displayName: z.string().min(2).max(100),
   bio: optionalTrimmedString(1000),
   addressLine: z.string().min(5).max(300),
@@ -113,7 +155,7 @@ export const OnboardProviderSchema = z.object({
   ),
   consentAccepted: z.preprocess(
     coerceBoolean,
-    z.literal(true, { errorMap: () => ({ message: "Consent required" }) })
+    z.literal(true, { error: "Consent required" })
   ),
 });
 export type OnboardProviderInput = z.infer<typeof OnboardProviderSchema>;
@@ -130,7 +172,7 @@ export const ProviderQuerySchema = z.object({
 export type ProviderQueryInput = z.infer<typeof ProviderQuerySchema>;
 
 export const UpdatePricingItemSchema = z.object({
-  serviceId: z.string().cuid(),
+  serviceId: z.string().min(1),
   price: z.number().int().min(0).max(1_000_000),
   active: z.boolean().optional(),
 });
@@ -141,15 +183,44 @@ export const UpdatePricingSchema = z.object({
 });
 export type UpdatePricingInput = z.infer<typeof UpdatePricingSchema>;
 
+export const AddProviderServiceSchema = z.object({
+  serviceId: z.string().min(1),
+  price: z.coerce.number().int().min(0).max(1_000_000),
+  durationMin: z.coerce.number().int().min(10).max(1440).optional(),
+  active: z.boolean().optional(),
+});
+export type AddProviderServiceInput = z.infer<typeof AddProviderServiceSchema>;
+
+export const AssistedOnboardProviderSchema = z.object({
+  phone: SendOtpSchema.shape.phone,
+  ownerName: z.string().trim().min(2).max(80),
+  displayName: z.string().trim().min(2).max(100),
+  providerType: z.enum(["INDIVIDUAL", "SHOP"]).default("INDIVIDUAL"),
+  shopName: optionalTrimmedString(100),
+  bio: optionalTrimmedString(1000),
+  addressLine: z.string().trim().min(3).max(300),
+  pincode: z.string().regex(/^\d{6}$/, "Enter valid 6-digit pincode"),
+  districtId: z.string().min(1),
+  serviceIds: z.array(z.string().min(1)).min(1, "Pick at least one service"),
+  autoApprove: z.boolean().default(true),
+});
+export type AssistedOnboardProviderInput = z.infer<typeof AssistedOnboardProviderSchema>;
+
 // ---- Booking ----
 export const CreateBookingSchema = z.object({
-  providerId: z.string().cuid(),
-  serviceId: z.string().cuid(),
+  providerId: z.string().min(1),
+  serviceId: z.string().min(1),
   scheduledAt: z.string().datetime(),
   addressText: z.string().min(5).max(300),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   paymentMode: PaymentModeSchema,
+  isUrgent: z.boolean().optional(),
+  recipientName: optionalTrimmedString(80),
+  recipientPhone: optionalTrimmedString(15),
+  serviceDetails: z.record(z.string(), z.unknown()).optional(),
+  couponCode: optionalTrimmedString(30),
+  useWallet: z.boolean().optional(),
 });
 export type CreateBookingInput = z.infer<typeof CreateBookingSchema>;
 
@@ -208,6 +279,56 @@ export const BlockUserSchema = z.object({
   reason: z.string().min(3).max(500),
 });
 export type BlockUserInput = z.infer<typeof BlockUserSchema>;
+
+export const UpdateUserRoleSchema = z.object({
+  role: RoleSchema,
+  assignedDistrictIds: z.array(z.string().cuid()).optional(),
+});
+export type UpdateUserRoleInput = z.infer<typeof UpdateUserRoleSchema>;
+
+export const CreateStaffUserSchema = z.object({
+  phone: SendOtpSchema.shape.phone,
+  name: z.string().trim().min(2).max(80),
+  role: z.enum(["ONBOARDING_MANAGER", "EVENT_MANAGER", "SUPPORT_AGENT", "ADMIN"]),
+  assignedDistrictIds: z.array(z.string().cuid()).optional(),
+});
+export type CreateStaffUserInput = z.infer<typeof CreateStaffUserSchema>;
+
+export const CreateCouponSchema = z.object({
+  code: z.string().trim().min(3).max(30).transform((s) => s.toUpperCase()),
+  description: optionalTrimmedString(200),
+  discountPct: z.coerce.number().int().min(0).max(90).default(0),
+  flatOff: z.coerce.number().int().min(0).max(50_000).default(0),
+  minOrder: z.coerce.number().int().min(0).max(500_000).default(0),
+  maxDiscount: z.coerce.number().int().min(0).max(100_000).optional(),
+  maxUses: z.coerce.number().int().min(1).max(100_000).default(500),
+  districtId: optionalCuid,
+  categoryId: optionalCuid,
+  expiresAt: z.string().datetime().optional(),
+});
+export type CreateCouponInput = z.infer<typeof CreateCouponSchema>;
+
+export const ValidateCouponSchema = z.object({
+  code: z.string().trim().min(2).max(30),
+  orderAmount: z.coerce.number().int().min(0),
+  districtId: optionalCuid,
+  categoryId: optionalCuid,
+});
+export type ValidateCouponInput = z.infer<typeof ValidateCouponSchema>;
+
+export const CreateEventPromoSchema = z.object({
+  code: z.string().trim().min(3).max(30).transform((s) => s.toUpperCase()),
+  discountPct: z.coerce.number().int().min(0).max(90).default(0),
+  flatOff: z.coerce.number().int().min(0).max(50_000).default(0),
+  maxUses: z.coerce.number().int().min(1).max(50_000).default(100),
+  expiresAt: z.string().datetime().optional(),
+});
+export type CreateEventPromoInput = z.infer<typeof CreateEventPromoSchema>;
+
+export const ReviewReplySchema = z.object({
+  reply: z.string().trim().min(2).max(500),
+});
+export type ReviewReplyInput = z.infer<typeof ReviewReplySchema>;
 
 export const AdminProvidersQuerySchema = z.object({
   status: z.preprocess(emptyToUndefinedString, VerificationStatusSchema.optional()),

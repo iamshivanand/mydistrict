@@ -1,0 +1,44 @@
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: infra/web.Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080/d/bareilly/api/v1}
+      NEXT_PUBLIC_DEFAULT_DISTRICT: ${NEXT_PUBLIC_DEFAULT_DISTRICT:-bareilly}
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    networks:
+      - mydistrict-net
+    command: npm run dev
+
+  admin:
+    build:
+      context: ..
+      dockerfile: infra/admin.Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080/d/bareilly/api/v1}
+      NEXT_PUBLIC_DISTRICTS: ${NEXT_PUBLIC_DISTRICTS:-bareilly:Bareilly,moradabad:Moradabad}
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    networks:
+      - mydistrict-net
+    command: npm run dev
+
+  gateway:
+    image: caddy:2-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - web
+      - admin
+    networks:
+      - mydistrict-net
+
+networks:
+  mydistrict-net:
+    name: mydistrict-net

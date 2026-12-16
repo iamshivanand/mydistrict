@@ -1,20 +1,35 @@
-import { Router } from "express";
+import { FastifyInstance } from "fastify";
 import { prisma } from "../utils/db";
 import {
+  AddProviderServiceSchema,
   CreateCredentialSchema,
   OnboardProviderSchema,
+  UpdatePricingSchema,
   UpdateSkillCardSchema,
 } from "@mydistrict/shared-types";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth } from "../middleware/auth";
 import { validate } from "../middleware/validate";
-import { kycUpload, publicFileUrl } from "../middleware/upload";
+import { parseMultipartForm, publicFileUrl, kycFileUrl } from "../middleware/upload";
 import { generateSkillCardNumber, recomputeProviderSkillTier } from "../utils/skillCard";
+import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
+import { expandSearchTerms } from "../utils/hinglish";
+import { verifyAccess } from "../utils/jwt";
 
-const r = Router();
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 const PUBLIC_PROVIDER_SELECT = {
   id: true,
   userId: true,
+  providerType: true,
+  shopName: true,
   displayName: true,
   bio: true,
   districtId: true,
@@ -25,17 +40,24 @@ const PUBLIC_PROVIDER_SELECT = {
   avgRating: true,
   totalReviews: true,
   isAvailable: true,
+  isEmergencyReady: true,
   workStartHour: true,
   workEndHour: true,
+  coveredPincodes: true,
+  featuredUntil: true,
   skillCardNumber: true,
   experienceYears: true,
   skillHeadline: true,
   skillTier: true,
+  cardViews: true,
+  cardShares: true,
   verificationStatus: true,
   createdAt: true,
   updatedAt: true,
   district: true,
   services: { where: { active: true }, include: { service: { include: { category: true } } } },
+  subServices: { where: { active: true }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, price: true, unit: true, description: true } },
+  staff: { where: { active: true }, select: { id: true, name: true, roleTitle: true, onLeave: true } },
   credentials: {
     where: { status: "APPROVED" },
     orderBy: { createdAt: "desc" },
@@ -57,99 +79,327 @@ function sanitizePublicProvider<T extends { showLocation: boolean; lat: number |
   return p.showLocation ? p : { ...p, lat: null, lng: null };
 }
 
-// Public provider discovery (APPROVED only)
-r.get("/", async (req, res) => {
-  const { categoryId, serviceId, districtId, pincode, minRating, q, skillTier } = req.query as Record<string, string | undefined>;
-  const providers = await prisma.providerProfile.findMany({
-    where: {
-      verificationStatus: "APPROVED",
+export default async function providerRoutes(app: FastifyInstance) {
+  app.get("/", async (req) => {
+    const query = (req.query ?? {}) as Record<string, string | undefined>;
+    const { categoryId, serviceId, districtId, pincode, minRating, q, skillTier, urgent, sort, lat, lng, favoritesOnly } = query;
+    const { page, limit, skip } = parsePageParams(query, 12, 50);
+
+    let favoriteIds: string[] | undefined;
+    if (favoritesOnly === "true") {
+      const auth = req.headers.authorization;
+      const tok = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
+      if (tok) {
+        try {
+          const payload = verifyAccess(tok);
+          const favs = await prisma.favoriteProvider.findMany({
+            where: { userId: payload.sub },
+            select: { providerId: true },
+          });
+          favoriteIds = favs.map((f) => f.providerId);
+        } catch {
+          favoriteIds = [];
+        }
+      } else {
+        favoriteIds = [];
+      }
+    }
+
+    const searchTerms = expandSearchTerms(q);
+    const where = {
+      verificationStatus: "APPROVED" as const,
+      ...(favoriteIds !== undefined ? { id: { in: favoriteIds } } : {}),
+      ...(urgent === "true" ? { isEmergencyReady: true, isAvailable: true } : {}),
       ...(districtId ? { districtId } : {}),
-      ...(pincode ? { pincodeCode: pincode } : {}),
+      ...(pincode ? { OR: [{ pincodeCode: pincode }, { coveredPincodes: { has: pincode } }] } : {}),
       ...(minRating ? { avgRating: { gte: Number(minRating) } } : {}),
       ...(skillTier && ["BASIC", "WORK_VERIFIED", "CERTIFIED_PRO"].includes(skillTier)
         ? { skillTier: skillTier as never }
         : {}),
-      ...(q ? { displayName: { contains: q, mode: "insensitive" } } : {}),
+      ...(searchTerms.length > 0
+        ? {
+            OR: searchTerms.flatMap((term) => [
+              { displayName: { contains: term, mode: "insensitive" as const } },
+              { shopName: { contains: term, mode: "insensitive" as const } },
+              { bio: { contains: term, mode: "insensitive" as const } },
+              { skillHeadline: { contains: term, mode: "insensitive" as const } },
+              { pincodeCode: { contains: term } },
+              {
+                services: {
+                  some: {
+                    active: true,
+                    OR: [
+                      { service: { name: { contains: term, mode: "insensitive" as const } } },
+                      { service: { category: { name: { contains: term, mode: "insensitive" as const } } } },
+                    ],
+                  },
+                },
+              },
+              { subServices: { some: { active: true, name: { contains: term, mode: "insensitive" as const } } } },
+            ]),
+          }
+        : {}),
       ...(serviceId
         ? { services: { some: { serviceId, active: true } } }
         : categoryId
           ? { services: { some: { active: true, service: { categoryId } } } }
           : {}),
-    },
-    select: PUBLIC_PROVIDER_SELECT,
-    take: 50,
-    orderBy: [{ avgRating: "desc" }, { totalReviews: "desc" }],
-  });
-  res.json({ providers: providers.map(sanitizePublicProvider) });
-});
+    };
 
-r.get("/:id", async (req, res) => {
-  const p = await prisma.providerProfile.findUnique({
-    where: { id: req.params.id },
-    select: PUBLIC_PROVIDER_SELECT,
-  });
-  if (!p || p.verificationStatus !== "APPROVED") return res.status(404).json({ error: "Provider not found" });
-  const reviews = await prisma.review.findMany({
-    where: { providerId: p.userId }, orderBy: { createdAt: "desc" }, take: 20,
-  });
-  res.json({ provider: sanitizePublicProvider(p), reviews });
-});
+    const orderBy =
+      sort === "reviews"
+        ? [{ totalReviews: "desc" as const }, { avgRating: "desc" as const }]
+        : [{ avgRating: "desc" as const }, { totalReviews: "desc" as const }];
 
-// Onboard / update own provider profile (multipart docs)
-r.post(
-  "/onboard",
-  requireAuth,
-  kycUpload.fields([
-    { name: "idFront", maxCount: 1 }, { name: "idBack", maxCount: 1 },
-    { name: "addressProof", maxCount: 1 }, { name: "selfie", maxCount: 1 },
-    { name: "certificates", maxCount: 4 },
-  ]),
-  async (req: AuthRequest, res) => {
-    const parsed = OnboardProviderSchema.safeParse({
-      ...req.body,
-      lat: req.body.lat ? Number(req.body.lat) : undefined,
-      lng: req.body.lng ? Number(req.body.lng) : undefined,
-      showLocation: req.body.showLocation === "true" || req.body.showLocation === true,
-      serviceIds: Array.isArray(req.body.serviceIds) ? req.body.serviceIds : req.body.serviceIds ? [req.body.serviceIds] : [],
-      consentAccepted: req.body.consentAccepted === "true" || req.body.consentAccepted === true,
+    const needsMemorySort = sort === "price_asc" || sort === "price_desc" || sort === "distance";
+
+    if (needsMemorySort) {
+      const allMatched = await prisma.providerProfile.findMany({
+        where,
+        select: PUBLIC_PROVIDER_SELECT,
+        take: 120,
+      });
+      const userLat = lat ? Number(lat) : null;
+      const userLng = lng ? Number(lng) : null;
+      const minSvcPrice = (p: (typeof allMatched)[number]) =>
+        p.services.length > 0 ? Math.min(...p.services.map((s) => s.price)) : 999_999;
+
+      allMatched.sort((a, b) => {
+        if (sort === "price_asc") return minSvcPrice(a) - minSvcPrice(b);
+        if (sort === "price_desc") return minSvcPrice(b) - minSvcPrice(a);
+        if (sort === "distance" && userLat != null && userLng != null && Number.isFinite(userLat) && Number.isFinite(userLng)) {
+          const da = a.showLocation && a.lat != null && a.lng != null ? haversineKm(userLat, userLng, a.lat, a.lng) : 9999;
+          const db = b.showLocation && b.lat != null && b.lng != null ? haversineKm(userLat, userLng, b.lat, b.lng) : 9999;
+          return da - db;
+        }
+        return b.avgRating - a.avgRating;
+      });
+
+      const sliced = allMatched.slice(skip, skip + limit);
+      return {
+        providers: sliced.map(sanitizePublicProvider),
+        pagination: buildPaginationMeta(page, limit, allMatched.length),
+      };
+    }
+
+    const [providers, total] = await Promise.all([
+      prisma.providerProfile.findMany({
+        where,
+        select: PUBLIC_PROVIDER_SELECT,
+        skip,
+        take: limit,
+        orderBy,
+      }),
+      prisma.providerProfile.count({ where }),
+    ]);
+    return {
+      providers: providers.map(sanitizePublicProvider),
+      pagination: buildPaginationMeta(page, limit, total),
+    };
+  });
+
+  // Favorites endpoints
+  app.get("/favorites", { preHandler: [requireAuth] }, async (req) => {
+    const favs = await prisma.favoriteProvider.findMany({
+      where: { userId: req.userId! },
+      select: { providerId: true },
     });
-    if (!parsed.success) return res.status(400).json({ error: "Validation failed", details: parsed.error.flatten() });
+    return { favoriteIds: favs.map((f) => f.providerId) };
+  });
+
+  app.post("/:id/favorite", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const exists = await prisma.providerProfile.findUnique({ where: { id }, select: { id: true } });
+    if (!exists) return reply.code(404).send({ error: "Provider not found" });
+    await prisma.favoriteProvider.upsert({
+      where: { userId_providerId: { userId: req.userId!, providerId: id } },
+      update: {},
+      create: { userId: req.userId!, providerId: id },
+    });
+    return { ok: true, favorited: true };
+  });
+
+  app.delete("/:id/favorite", { preHandler: [requireAuth] }, async (req) => {
+    const { id } = req.params as { id: string };
+    await prisma.favoriteProvider.deleteMany({
+      where: { userId: req.userId!, providerId: id },
+    });
+    return { ok: true, favorited: false };
+  });
+
+  app.get("/card/:cardNumber", async (req, reply) => {
+    const { cardNumber } = req.params as { cardNumber: string };
+    const p = await prisma.providerProfile.findFirst({
+      where: {
+        verificationStatus: "APPROVED",
+        OR: [{ skillCardNumber: cardNumber.toUpperCase() }, { id: cardNumber }],
+      },
+      select: PUBLIC_PROVIDER_SELECT,
+    });
+    if (!p) return reply.code(404).send({ error: "Skill Card not found" });
+    const reviews = await prisma.review.findMany({
+      where: { providerId: p.userId },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+    });
+    return { provider: sanitizePublicProvider(p), reviews };
+  });
+
+  app.post("/card/:cardNumber/track", async (req, reply) => {
+    const { cardNumber } = req.params as { cardNumber: string };
+    const { event } = (req.body ?? {}) as { event?: string };
+    if (event !== "view" && event !== "share") {
+      return reply.code(400).send({ error: "event must be 'view' or 'share'" });
+    }
+    const p = await prisma.providerProfile.findFirst({
+      where: {
+        verificationStatus: "APPROVED",
+        OR: [{ skillCardNumber: cardNumber.toUpperCase() }, { id: cardNumber }],
+      },
+      select: { id: true },
+    });
+    if (!p) return reply.code(404).send({ error: "Skill Card not found" });
+    const updated = await prisma.providerProfile.update({
+      where: { id: p.id },
+      data: event === "view" ? { cardViews: { increment: 1 } } : { cardShares: { increment: 1 } },
+      select: { cardViews: true, cardShares: true },
+    });
+    return { ok: true, ...updated };
+  });
+
+  // Provider: manage custom sub-services / add-on rate card items
+  app.put("/me/sub-services", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(400).send({ error: "Complete provider onboarding first" });
+    const { items } = (req.body ?? {}) as {
+      items?: Array<{ name?: string; price?: number; unit?: string; description?: string }>;
+    };
+    if (!Array.isArray(items)) return reply.code(400).send({ error: "items array required" });
+
+    const clean = items
+      .filter((i) => i && typeof i.name === "string" && i.name.trim())
+      .slice(0, 20)
+      .map((i) => ({
+        providerId: profile.id,
+        name: i.name!.trim().slice(0, 80),
+        price: Math.max(0, Math.round(Number(i.price ?? 0))),
+        unit: (i.unit ?? "item").trim().slice(0, 20) || "item",
+        description: i.description?.trim().slice(0, 160),
+      }));
+
+    await prisma.$transaction([
+      prisma.providerSubService.deleteMany({ where: { providerId: profile.id } }),
+      ...(clean.length ? [prisma.providerSubService.createMany({ data: clean })] : []),
+    ]);
+    const subServices = await prisma.providerSubService.findMany({
+      where: { providerId: profile.id, active: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return { subServices };
+  });
+
+  app.get("/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = await prisma.providerProfile.findUnique({
+      where: { id },
+      select: PUBLIC_PROVIDER_SELECT,
+    });
+    if (!p || p.verificationStatus !== "APPROVED") return reply.code(404).send({ error: "Provider not found" });
+    const [reviews, totalReviews] = await Promise.all([
+      prisma.review.findMany({
+        where: { providerId: p.userId },
+        include: { consumer: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      prisma.review.count({ where: { providerId: p.userId } }),
+    ]);
+    return {
+      provider: sanitizePublicProvider(p),
+      reviews,
+      reviewsPagination: buildPaginationMeta(1, 10, totalReviews),
+    };
+  });
+
+  app.get("/:id/reviews", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { page, limit, skip } = parsePageParams(req.query as Record<string, string | undefined>, 10, 50);
+    const p = await prisma.providerProfile.findUnique({
+      where: { id },
+      select: { userId: true, verificationStatus: true },
+    });
+    if (!p || p.verificationStatus !== "APPROVED") return reply.code(404).send({ error: "Provider not found" });
+    const [reviews, total] = await Promise.all([
+      prisma.review.findMany({
+        where: { providerId: p.userId },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.review.count({ where: { providerId: p.userId } }),
+    ]);
+    return { reviews, pagination: buildPaginationMeta(page, limit, total) };
+  });
+
+  app.post("/onboard", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { fields, files } = await parseMultipartForm(req, "public");
+    const parsed = OnboardProviderSchema.safeParse({
+      ...fields,
+      lat: fields.lat ? Number(fields.lat) : undefined,
+      lng: fields.lng ? Number(fields.lng) : undefined,
+      showLocation: fields.showLocation === "true" || (fields.showLocation as unknown) === true,
+      serviceIds: Array.isArray(fields.serviceIds)
+        ? fields.serviceIds
+        : fields.serviceIds
+          ? [fields.serviceIds]
+          : [],
+      consentAccepted: fields.consentAccepted === "true" || (fields.consentAccepted as unknown) === true,
+    });
+    if (!parsed.success) return reply.code(400).send({ error: "Validation failed", details: parsed.error.flatten() });
     const d = parsed.data;
-    const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
-    const first = (k?: Express.Multer.File[]) => (k?.[0] ? publicFileUrl(k[0].filename) : undefined);
+    const firstKyc = (k?: { filename: string }[]) => (k?.[0] ? kycFileUrl(k[0].filename) : undefined);
 
     const district = await prisma.district.findUnique({ where: { id: d.districtId } });
-    if (!district) return res.status(400).json({ error: "Invalid district" });
+    if (!district) return reply.code(400).send({ error: "Invalid district" });
     const pin = await prisma.pincode.findUnique({ where: { code: d.pincode } });
 
     const existing = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-    // Validate requested services exist
     const services = await prisma.service.findMany({ where: { id: { in: d.serviceIds }, active: true }, include: { category: true } });
-    if (services.length !== d.serviceIds.length) return res.status(400).json({ error: "One or more services invalid" });
+    if (services.length !== d.serviceIds.length) return reply.code(400).send({ error: "One or more services invalid" });
     for (const s of services) {
       if (s.category.requiresCertificate && !(files.certificates?.length)) {
-        return res.status(400).json({ error: `Certificate required for ${s.name}` });
+        return reply.code(400).send({ error: `Certificate required for ${s.name}` });
       }
     }
 
     const data = {
-      displayName: d.displayName, bio: d.bio, addressLine: d.addressLine,
-      pincodeId: pin?.id, pincodeCode: d.pincode, districtId: d.districtId,
-      lat: d.lat, lng: d.lng, showLocation: d.showLocation,
-      idType: d.idType, idNumber: d.idNumber, bankUpiId: d.bankUpiId,
-      ...(first(files.idFront) ? { idFrontUrl: first(files.idFront) } : {}),
-      ...(first(files.idBack) ? { idBackUrl: first(files.idBack) } : {}),
-      ...(first(files.addressProof) ? { addressProofUrl: first(files.addressProof) } : {}),
-      ...(first(files.selfie) ? { selfieUrl: first(files.selfie) } : {}),
-      ...(files.certificates?.length ? { certificateUrls: files.certificates.map((f) => publicFileUrl(f.filename)) } : {}),
-      verificationStatus: "PENDING" as const, rejectionReason: null,
+      providerType: d.providerType,
+      shopName: d.shopName,
+      displayName: d.displayName,
+      bio: d.bio,
+      addressLine: d.addressLine,
+      pincodeId: pin?.id,
+      pincodeCode: d.pincode,
+      districtId: d.districtId,
+      lat: d.lat,
+      lng: d.lng,
+      showLocation: d.showLocation,
+      idType: d.idType,
+      idNumber: d.idNumber,
+      bankUpiId: d.bankUpiId,
+      ...(firstKyc(files.idFront) ? { idFrontUrl: firstKyc(files.idFront) } : {}),
+      ...(firstKyc(files.idBack) ? { idBackUrl: firstKyc(files.idBack) } : {}),
+      ...(firstKyc(files.addressProof) ? { addressProofUrl: firstKyc(files.addressProof) } : {}),
+      ...(firstKyc(files.selfie) ? { selfieUrl: firstKyc(files.selfie) } : {}),
+      ...(files.certificates?.length ? { certificateUrls: files.certificates.map((f) => kycFileUrl(f.filename)) } : {}),
+      verificationStatus: "PENDING" as const,
+      rejectionReason: null,
     };
 
     const profile = existing
       ? await prisma.providerProfile.update({ where: { userId: req.userId! }, data })
       : await prisma.providerProfile.create({ data: { ...data, userId: req.userId! } });
 
-    // Upsert provider services with default price = service basePrice
     for (const s of services) {
       await prisma.providerService.upsert({
         where: { providerId_serviceId: { providerId: profile.id, serviceId: s.id } },
@@ -157,56 +407,58 @@ r.post(
         create: { providerId: profile.id, serviceId: s.id, price: s.basePrice },
       });
     }
-    await prisma.user.update({ where: { id: req.userId! }, data: { role: "PROVIDER" } });
-    res.status(201).json({ profile, message: "Submitted for admin review" });
-  }
-);
-
-r.get("/me/status", requireAuth, async (req: AuthRequest, res) => {
-  const p = await prisma.providerProfile.findUnique({
-    where: { userId: req.userId! },
-    include: {
-      district: true,
-      services: { include: { service: true } },
-      leaves: { orderBy: { date: "asc" } },
-      credentials: { orderBy: { createdAt: "desc" } },
-    },
+    await prisma.user.updateMany({
+      where: { id: req.userId!, role: "CONSUMER" },
+      data: { role: "PROVIDER" },
+    });
+    return reply.code(201).send({ profile, message: "Submitted for admin review" });
   });
-  res.json({ profile: p });
-});
 
-r.put("/me/skill-card", requireAuth, validate(UpdateSkillCardSchema), async (req: AuthRequest, res) => {
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  const { skillHeadline, experienceYears } = req.body as {
-    skillHeadline?: string;
-    experienceYears?: number;
-  };
-  const updated = await prisma.providerProfile.update({
-    where: { id: profile.id },
-    data: {
-      ...(skillHeadline !== undefined ? { skillHeadline } : {}),
-      ...(experienceYears !== undefined ? { experienceYears } : {}),
-      ...(profile.skillCardNumber ? {} : { skillCardNumber: generateSkillCardNumber(profile.id) }),
-    },
+  app.get("/me/status", { preHandler: [requireAuth] }, async (req) => {
+    const p = await prisma.providerProfile.findUnique({
+      where: { userId: req.userId! },
+      include: {
+        district: true,
+        services: { include: { service: { include: { category: true } } } },
+        subServices: { where: { active: true }, orderBy: { createdAt: "asc" } },
+        leaves: { orderBy: { date: "asc" } },
+        credentials: { orderBy: { createdAt: "desc" } },
+        staff: { orderBy: { createdAt: "desc" } },
+      },
+    });
+    return { profile: p };
   });
-  res.json({ profile: updated });
-});
 
-r.post(
-  "/me/credentials",
-  requireAuth,
-  kycUpload.single("document"),
-  async (req: AuthRequest, res) => {
+  app.put("/me/skill-card", { preHandler: [requireAuth, validate(UpdateSkillCardSchema)] }, async (req, reply) => {
     const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-    if (!profile) return res.status(404).json({ error: "No provider profile" });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const { skillHeadline, experienceYears } = req.body as {
+      skillHeadline?: string;
+      experienceYears?: number;
+    };
+    const updated = await prisma.providerProfile.update({
+      where: { id: profile.id },
+      data: {
+        ...(skillHeadline !== undefined ? { skillHeadline } : {}),
+        ...(experienceYears !== undefined ? { experienceYears } : {}),
+        ...(profile.skillCardNumber ? {} : { skillCardNumber: generateSkillCardNumber(profile.id) }),
+      },
+    });
+    return { profile: updated };
+  });
 
-    const parsed = CreateCredentialSchema.safeParse(req.body);
+  app.post("/me/credentials", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+
+    const { fields, files } = await parseMultipartForm(req, "public");
+    const parsed = CreateCredentialSchema.safeParse(fields);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid credential" });
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Invalid credential" });
     }
     const { type, title, issuer, year, description } = parsed.data;
-    const documentUrl = req.file ? publicFileUrl(req.file.filename) : null;
+    const docFile = files.document?.[0];
+    const documentUrl = docFile ? publicFileUrl(docFile.filename) : null;
 
     const credential = await prisma.providerCredential.create({
       data: {
@@ -225,125 +477,269 @@ r.post(
         data: { skillCardNumber: generateSkillCardNumber(profile.id) },
       });
     }
-    res.status(201).json({ credential });
-  }
-);
-
-r.delete("/me/credentials/:id", requireAuth, async (req: AuthRequest, res) => {
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  await prisma.providerCredential.deleteMany({
-    where: { id: req.params.id, providerId: profile.id },
+    return reply.code(201).send({ credential });
   });
-  const skillTier = await recomputeProviderSkillTier(profile.id);
-  res.json({ ok: true, skillTier });
-});
 
-r.put("/me/availability", requireAuth, async (req: AuthRequest, res) => {
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  const isAvailable = req.body?.isAvailable !== undefined ? Boolean(req.body.isAvailable) : profile.isAvailable;
-  const workStartHour =
-    typeof req.body?.workStartHour === "number"
-      ? Math.max(0, Math.min(22, Math.floor(req.body.workStartHour)))
-      : profile.workStartHour;
-  const workEndHour =
-    typeof req.body?.workEndHour === "number"
-      ? Math.max(workStartHour + 1, Math.min(23, Math.floor(req.body.workEndHour)))
-      : profile.workEndHour;
-  const updated = await prisma.providerProfile.update({
-    where: { id: profile.id },
-    data: { isAvailable, workStartHour, workEndHour },
+  app.delete("/me/credentials/:id", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    await prisma.providerCredential.deleteMany({
+      where: { id, providerId: profile.id },
+    });
+    const skillTier = await recomputeProviderSkillTier(profile.id);
+    return { ok: true, skillTier };
   });
-  res.json({ profile: updated });
-});
 
-r.post("/me/leaves", requireAuth, async (req: AuthRequest, res) => {
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  const date = typeof req.body?.date === "string" ? req.body.date.trim() : "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return res.status(400).json({ error: "Date must be YYYY-MM-DD" });
-  }
-  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 200) : null;
-  const leave = await prisma.providerLeave.upsert({
-    where: { providerId_date: { providerId: profile.id, date } },
-    update: { reason },
-    create: { providerId: profile.id, date, reason },
+  app.put("/me/availability", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const body = (req.body ?? {}) as {
+      isAvailable?: boolean;
+      isEmergencyReady?: boolean;
+      workStartHour?: number;
+      workEndHour?: number;
+    };
+    const isAvailable = body.isAvailable !== undefined ? Boolean(body.isAvailable) : profile.isAvailable;
+    const isEmergencyReady =
+      body.isEmergencyReady !== undefined ? Boolean(body.isEmergencyReady) : profile.isEmergencyReady;
+    const workStartHour =
+      typeof body.workStartHour === "number"
+        ? Math.max(0, Math.min(22, Math.floor(body.workStartHour)))
+        : profile.workStartHour;
+    const workEndHour =
+      typeof body.workEndHour === "number"
+        ? Math.max(workStartHour + 1, Math.min(23, Math.floor(body.workEndHour)))
+        : profile.workEndHour;
+    const updated = await prisma.providerProfile.update({
+      where: { id: profile.id },
+      data: { isAvailable, isEmergencyReady, workStartHour, workEndHour },
+    });
+    return { profile: updated };
   });
-  res.status(201).json({ leave });
-});
 
-r.delete("/me/leaves/:id", requireAuth, async (req: AuthRequest, res) => {
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  await prisma.providerLeave.deleteMany({
-    where: { id: req.params.id, providerId: profile.id },
+  app.post("/me/staff", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const body = (req.body ?? {}) as { name?: string; phone?: string; roleTitle?: string };
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (name.length < 2 || name.length > 80) {
+      return reply.code(400).send({ error: "Staff name must be 2-80 characters" });
+    }
+    const staff = await prisma.providerStaff.create({
+      data: {
+        providerId: profile.id,
+        name,
+        phone: typeof body.phone === "string" ? body.phone.trim().slice(0, 20) || null : null,
+        roleTitle: typeof body.roleTitle === "string" ? body.roleTitle.trim().slice(0, 60) || null : null,
+      },
+    });
+    return reply.code(201).send({ staff });
   });
-  res.json({ ok: true });
-});
 
-r.put("/me/pricing", requireAuth, async (req: AuthRequest, res) => {
-  const { items } = req.body as { items: { serviceId: string; price: number; active?: boolean }[] };
-  const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
-  if (!profile) return res.status(404).json({ error: "No provider profile" });
-  for (const it of items ?? []) {
+  app.patch("/me/staff/:id", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const body = (req.body ?? {}) as { onLeave?: boolean; active?: boolean };
+    await prisma.providerStaff.updateMany({
+      where: { id, providerId: profile.id },
+      data: {
+        ...(body.onLeave !== undefined ? { onLeave: Boolean(body.onLeave) } : {}),
+        ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
+      },
+    });
+    return { ok: true };
+  });
+
+  app.delete("/me/staff/:id", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    await prisma.providerStaff.deleteMany({ where: { id, providerId: profile.id } });
+    return { ok: true };
+  });
+
+  app.post("/me/leaves", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const body = (req.body ?? {}) as { date?: unknown; reason?: unknown };
+    const date = typeof body.date === "string" ? body.date.trim() : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return reply.code(400).send({ error: "Date must be YYYY-MM-DD" });
+    }
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : null;
+    const leave = await prisma.providerLeave.upsert({
+      where: { providerId_date: { providerId: profile.id, date } },
+      update: { reason },
+      create: { providerId: profile.id, date, reason },
+    });
+    return reply.code(201).send({ leave });
+  });
+
+  app.delete("/me/leaves/:id", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    await prisma.providerLeave.deleteMany({
+      where: { id, providerId: profile.id },
+    });
+    return { ok: true };
+  });
+
+  app.put("/me/pricing", { preHandler: [requireAuth, validate(UpdatePricingSchema)] }, async (req, reply) => {
+    const { items } = req.body as { items: { serviceId: string; price: number; active?: boolean }[] };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    for (const it of items) {
+      await prisma.providerService.updateMany({
+        where: { providerId: profile.id, serviceId: it.serviceId },
+        data: { price: it.price, ...(it.active !== undefined ? { active: it.active } : {}) },
+      });
+    }
+    return { ok: true };
+  });
+
+  app.post("/me/services", { preHandler: [requireAuth, validate(AddProviderServiceSchema)] }, async (req, reply) => {
+    const { serviceId, price, durationMin, active } = req.body as {
+      serviceId: string;
+      price: number;
+      durationMin?: number;
+      active?: boolean;
+    };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const svc = await prisma.service.findUnique({ where: { id: serviceId } });
+    if (!svc || !svc.active) return reply.code(400).send({ error: "Service not found or inactive" });
+
+    const providerService = await prisma.providerService.upsert({
+      where: { providerId_serviceId: { providerId: profile.id, serviceId } },
+      update: {
+        price,
+        ...(durationMin !== undefined ? { durationMin } : {}),
+        active: active ?? true,
+      },
+      create: {
+        providerId: profile.id,
+        serviceId,
+        price,
+        durationMin: durationMin ?? 60,
+        active: active ?? true,
+      },
+      include: { service: { include: { category: true } } },
+    });
+    return reply.code(201).send({ providerService });
+  });
+
+  app.delete("/me/services/:serviceId", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { serviceId } = req.params as { serviceId: string };
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
     await prisma.providerService.updateMany({
-      where: { providerId: profile.id, serviceId: it.serviceId },
-      data: { price: it.price, ...(it.active !== undefined ? { active: it.active } : {}) },
+      where: { providerId: profile.id, serviceId },
+      data: { active: false },
     });
-  }
-  res.json({ ok: true });
-});
-
-r.get("/:id/slots", async (req, res) => {
-  const p = await prisma.providerProfile.findUnique({
-    where: { id: req.params.id },
-    include: { leaves: true },
+    return { ok: true };
   });
-  if (!p || p.verificationStatus !== "APPROVED") return res.status(404).json({ error: "Provider not found" });
 
-  const dateStr =
-    typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
-      ? req.query.date
-      : new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-
-  const leave = p.leaves.find((l) => l.date === dateStr);
-  if (!p.isAvailable || leave) {
-    return res.json({
-      date: dateStr,
-      available: false,
-      onLeave: Boolean(leave),
-      reason: leave?.reason ?? (p.isAvailable ? undefined : "Provider has paused new bookings"),
-      slots: [],
+  app.put("/me/coverage", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const raw = (req.body as { coveredPincodes?: unknown })?.coveredPincodes;
+    const list = Array.isArray(raw)
+      ? Array.from(new Set(raw.map((x) => String(x).trim()).filter((p) => /^\d{6}$/.test(p)))).slice(0, 20)
+      : [];
+    const updated = await prisma.providerProfile.update({
+      where: { id: profile.id },
+      data: { coveredPincodes: list },
     });
-  }
-
-  const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
-  const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
-  const existing = await prisma.booking.findMany({
-    where: {
-      providerId: p.userId,
-      status: { in: ["REQUESTED", "CONFIRMED", "IN_PROGRESS"] },
-      scheduledAt: { gte: dayStart, lte: dayEnd },
-    },
-    select: { scheduledAt: true },
+    return { coveredPincodes: updated.coveredPincodes };
   });
-  const bookedHours = new Set(existing.map((b) => new Date(b.scheduledAt).getUTCHours()));
 
-  const slots: Array<{ hour: number; label: string; iso: string; booked: boolean }> = [];
-  for (let h = p.workStartHour; h < p.workEndHour; h++) {
-    const hh = String(h).padStart(2, "0");
-    const period = h >= 12 ? "PM" : "AM";
-    const h12 = h % 12 === 0 ? 12 : h % 12;
-    slots.push({
-      hour: h,
-      label: `${h12}:00 ${period}`,
-      iso: `${dateStr}T${hh}:00:00.000Z`,
-      booked: bookedHours.has(h),
+  app.get("/me/analytics", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const [totalBookings, completedBookings, activeSubs, reviews] = await Promise.all([
+      prisma.booking.count({ where: { providerId: req.userId! } }),
+      prisma.booking.findMany({
+        where: { providerId: req.userId!, status: "COMPLETED" },
+        select: { priceFinal: true, priceQuoted: true },
+      }),
+      prisma.serviceSubscription.count({ where: { providerId: req.userId!, status: "ACTIVE" } }),
+      prisma.review.findMany({
+        where: { providerId: req.userId! },
+        include: { consumer: { select: { name: true, phone: true } }, booking: { select: { service: { select: { name: true } } } } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+    ]);
+    const grossEarnings = completedBookings.reduce((s, b) => s + (b.priceFinal ?? b.priceQuoted), 0);
+    return {
+      analytics: {
+        cardViews: profile.cardViews,
+        cardShares: profile.cardShares,
+        totalBookings,
+        completedCount: completedBookings.length,
+        conversionRatePct: profile.cardViews > 0 ? Math.min(100, Math.round((totalBookings / profile.cardViews) * 100)) : 0,
+        grossEarnings,
+        netEarnings: Math.round(grossEarnings * 0.95),
+        activeSubscribers: activeSubs,
+      },
+      reviews,
+    };
+  });
+
+  app.get("/:id/slots", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const query = (req.query ?? {}) as { date?: string };
+    const p = await prisma.providerProfile.findUnique({
+      where: { id },
+      include: { leaves: true },
     });
-  }
-  res.json({ date: dateStr, available: true, onLeave: false, slots });
-});
+    if (!p || p.verificationStatus !== "APPROVED") return reply.code(404).send({ error: "Provider not found" });
 
-export default r;
+    const dateStr =
+      typeof query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(query.date)
+        ? query.date
+        : new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+    const leave = p.leaves.find((l) => l.date === dateStr);
+    if (!p.isAvailable || leave) {
+      return {
+        date: dateStr,
+        available: false,
+        onLeave: Boolean(leave),
+        reason: leave?.reason ?? (p.isAvailable ? undefined : "Provider has paused new bookings"),
+        slots: [],
+      };
+    }
+
+    const dayStart = new Date(`${dateStr}T00:00:00+05:30`);
+    const dayEnd = new Date(`${dateStr}T23:59:59+05:30`);
+    const existing = await prisma.booking.findMany({
+      where: {
+        providerId: p.userId,
+        status: { in: ["REQUESTED", "CONFIRMED", "IN_PROGRESS"] },
+        scheduledAt: { gte: dayStart, lte: dayEnd },
+      },
+      select: { scheduledAt: true },
+    });
+    const bookedHours = new Set(
+      existing.map((b) => new Date(b.scheduledAt.getTime() + 330 * 60_000).getUTCHours())
+    );
+
+    const slots: Array<{ hour: number; label: string; iso: string; booked: boolean }> = [];
+    for (let h = p.workStartHour; h < p.workEndHour; h++) {
+      const hh = String(h).padStart(2, "0");
+      const period = h >= 12 ? "PM" : "AM";
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      slots.push({
+        hour: h,
+        label: `${h12}:00 ${period}`,
+        iso: new Date(`${dateStr}T${hh}:00:00+05:30`).toISOString(),
+        booked: bookedHours.has(h),
+      });
+    }
+    return { date: dateStr, available: true, onLeave: false, slots };
+  });
+}

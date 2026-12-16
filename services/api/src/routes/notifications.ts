@@ -1,37 +1,46 @@
-import { Router } from "express";
+import { FastifyInstance } from "fastify";
 import { prisma } from "../utils/db";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth } from "../middleware/auth";
+import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 
-const r = Router();
+export default async function notificationRoutes(app: FastifyInstance) {
+  app.get("/", { preHandler: [requireAuth] }, async (req) => {
+    const query = (req.query ?? {}) as Record<string, string | undefined>;
+    const { page, limit, skip } = parsePageParams(query, 20, 50);
+    const where = { userId: req.userId! };
+    const [notifications, total, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.notification.count({ where }),
+      prisma.notification.count({
+        where: { userId: req.userId!, readAt: null },
+      }),
+    ]);
+    return {
+      notifications,
+      unreadCount,
+      pagination: buildPaginationMeta(page, limit, total),
+    };
+  });
 
-r.get("/", requireAuth, async (req: AuthRequest, res) => {
-  const [notifications, unreadCount] = await Promise.all([
-    prisma.notification.findMany({
-      where: { userId: req.userId! },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    }),
-    prisma.notification.count({
+  app.post("/read-all", { preHandler: [requireAuth] }, async (req) => {
+    await prisma.notification.updateMany({
       where: { userId: req.userId!, readAt: null },
-    }),
-  ]);
-  res.json({ notifications, unreadCount });
-});
-
-r.post("/read-all", requireAuth, async (req: AuthRequest, res) => {
-  await prisma.notification.updateMany({
-    where: { userId: req.userId!, readAt: null },
-    data: { readAt: new Date() },
+      data: { readAt: new Date() },
+    });
+    return { ok: true };
   });
-  res.json({ ok: true });
-});
 
-r.patch("/:id/read", requireAuth, async (req: AuthRequest, res) => {
-  await prisma.notification.updateMany({
-    where: { id: req.params.id, userId: req.userId! },
-    data: { readAt: new Date() },
+  app.patch("/:id/read", { preHandler: [requireAuth] }, async (req) => {
+    const { id } = req.params as { id: string };
+    await prisma.notification.updateMany({
+      where: { id, userId: req.userId! },
+      data: { readAt: new Date() },
+    });
+    return { ok: true };
   });
-  res.json({ ok: true });
-});
-
-export default r;
+}

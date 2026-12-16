@@ -1,7 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 import { api, getStoredToken } from "../../../lib/api";
 import { SkillCard, type SkillCredentialItem } from "../../components/SkillCard";
+import { ProviderSubscriptions } from "../../components/ProviderSubscriptions";
+import { MapView } from "../../components/MapView";
+import { SkeletonCards } from "../../components/SkeletonCards";
+import { ServiceBookingCustomizer, type ServiceSpecs } from "../../components/ServiceSpecificUI";
+import { useInfiniteScroll } from "../../../lib/useInfiniteScroll";
 
 interface SlotItem {
   hour: number;
@@ -21,7 +26,8 @@ function tomorrowDateStr() {
   return new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 }
 
-export default function ProviderDetail({ params }: { params: { id: string } }) {
+export default function ProviderDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   const [data, setData] = useState<{
     provider: {
       id: string;
@@ -31,6 +37,7 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
       avgRating: number;
       totalReviews?: number;
       isAvailable?: boolean;
+      isEmergencyReady?: boolean;
       skillCardNumber?: string | null;
       skillTier?: string;
       skillHeadline?: string | null;
@@ -40,10 +47,34 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
       showLocation: boolean;
       lat?: number;
       lng?: number;
-      services: { serviceId: string; service: { id: string; name: string }; price: number }[];
+      subServices?: { id: string; name: string; price: number; unit: string; description?: string | null }[];
+      staff?: { id: string; name: string; roleTitle?: string | null; onLeave: boolean }[];
+      services: {
+        serviceId: string;
+        service: {
+          id: string;
+          name: string;
+          isCustom?: boolean;
+          category?: { id: string; name: string; slug: string } | null;
+        };
+        price: number;
+      }[];
     };
-    reviews: { rating: number; comment?: string }[];
+    reviews: {
+      id?: string;
+      rating: number;
+      comment?: string;
+      photoUrls?: string[];
+      providerReply?: string | null;
+      createdAt?: string;
+      consumer?: { name?: string | null };
+    }[];
+    reviewsPagination?: { page: number; hasMore: boolean; total: number };
   } | null>(null);
+  const [reviewsPage, setReviewsPage] = useState(1);
+  const [reviewsHasMore, setReviewsHasMore] = useState(false);
+  const [reviewsTotal, setReviewsTotal] = useState(0);
+  const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
 
   const [dateStr, setDateStr] = useState(tomorrowDateStr());
   const [slots, setSlots] = useState<SlotItem[]>([]);
@@ -52,20 +83,34 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
     onLeave: false,
   });
   const [savedAddrs, setSavedAddrs] = useState<SavedAddr[]>([]);
+  const [forFamily, setForFamily] = useState(false);
   const [form, setForm] = useState({
     serviceId: "",
     scheduledAt: "",
     addressText: "",
     paymentMode: "OFFLINE" as "ONLINE" | "OFFLINE",
+    isUrgent: false,
+    recipientName: "",
+    recipientPhone: "",
   });
+  const [serviceDetails, setServiceDetails] = useState<ServiceSpecs>({});
+  const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>([]);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponInfo, setCouponInfo] = useState<{ code: string; discountAmount: number } | null>(null);
+  const [couponErr, setCouponErr] = useState("");
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [useWallet, setUseWallet] = useState(false);
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
     api()
-      .get(`/providers/${params.id}`)
+      .get(`/providers/${id}`)
       .then((res: unknown) => {
         const typed = res as typeof data;
         setData(typed);
+        setReviewsPage(typed?.reviewsPagination?.page ?? 1);
+        setReviewsHasMore(typed?.reviewsPagination?.hasMore ?? false);
+        setReviewsTotal(typed?.reviewsPagination?.total ?? typed?.reviews?.length ?? 0);
         if (typed?.provider?.services?.[0]?.serviceId) {
           setForm((f) => ({ ...f, serviceId: f.serviceId || typed.provider.services[0].serviceId }));
         }
@@ -82,13 +127,17 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
           }
         })
         .catch(() => {});
+      api()
+        .get<{ walletBalance: number }>("/coupons/wallet")
+        .then((w) => setWalletBalance(w.walletBalance ?? 0))
+        .catch(() => {});
     }
-  }, [params.id]);
+  }, [id]);
 
   useEffect(() => {
     api()
       .get<{ available: boolean; onLeave: boolean; reason?: string; slots: SlotItem[] }>(
-        `/providers/${params.id}/slots?date=${dateStr}`
+        `/providers/${id}/slots?date=${dateStr}`
       )
       .then((r) => {
         setSlotInfo({ available: r.available, onLeave: r.onLeave, reason: r.reason });
@@ -97,7 +146,85 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
         setForm((f) => ({ ...f, scheduledAt: firstFree ? firstFree.iso : "" }));
       })
       .catch(() => {});
-  }, [params.id, dateStr]);
+  }, [id, dateStr]);
+
+  const loadMoreReviews = useCallback(async () => {
+    if (loadingMoreReviews || !reviewsHasMore) return;
+    setLoadingMoreReviews(true);
+    try {
+      const nextPage = reviewsPage + 1;
+      const res = await api().get<{
+        reviews: {
+      id?: string;
+      rating: number;
+      comment?: string;
+      photoUrls?: string[];
+      providerReply?: string | null;
+      createdAt?: string;
+      consumer?: { name?: string | null };
+    }[];
+        pagination?: { page: number; hasMore: boolean; total: number };
+      }>(`/providers/${id}/reviews?page=${nextPage}&limit=10`);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              reviews: [...prev.reviews, ...(res.reviews ?? [])],
+            }
+          : prev
+      );
+      setReviewsPage(res.pagination?.page ?? nextPage);
+      setReviewsHasMore(res.pagination?.hasMore ?? false);
+      if (typeof res.pagination?.total === "number") setReviewsTotal(res.pagination.total);
+    } catch {
+      // ignore transient pagination error
+    } finally {
+      setLoadingMoreReviews(false);
+    }
+  }, [id, loadingMoreReviews, reviewsHasMore, reviewsPage]);
+
+  const reviewsSentinelRef = useInfiniteScroll({
+    hasMore: reviewsHasMore,
+    loadingMore: loadingMoreReviews,
+    onLoadMore: loadMoreReviews,
+  });
+
+  async function applyCoupon() {
+    setCouponErr("");
+    setCouponInfo(null);
+    if (!couponCode.trim()) return;
+    if (!getStoredToken()) {
+      setCouponErr("Sign in first to apply a coupon.");
+      return;
+    }
+    const chosen = data?.provider.services.find((s) => s.serviceId === form.serviceId);
+    let orderAmount = chosen?.price ?? 0;
+    if (chosen) {
+      const { resolveServiceProfile, computeEstimatedTotal } = await import("@mydistrict/shared-types");
+      const scalar: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(serviceDetails)) {
+        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") scalar[k] = v;
+      }
+      orderAmount = computeEstimatedTotal(
+        chosen.price,
+        resolveServiceProfile(chosen.service.category?.slug, chosen.service.category?.name),
+        scalar
+      );
+      const addOnsTotal = (data?.provider.subServices ?? [])
+        .filter((sub) => selectedAddOnIds.includes(sub.id))
+        .reduce((sum, sub) => sum + sub.price, 0);
+      orderAmount += addOnsTotal;
+    }
+    try {
+      const res = await api().post<{ coupon: { code: string; discountAmount: number } }>("/coupons/validate", {
+        code: couponCode.trim(),
+        orderAmount,
+      });
+      setCouponInfo(res.coupon);
+    } catch (e) {
+      setCouponErr((e as Error).message);
+    }
+  }
 
   async function book(e: React.FormEvent) {
     e.preventDefault();
@@ -111,12 +238,25 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
         setMsg("Please select an available time slot.");
         return;
       }
+      const addOns = (data?.provider.subServices ?? [])
+        .filter((sub) => selectedAddOnIds.includes(sub.id))
+        .map((sub) => `${sub.name} (₹${sub.price})`);
+      const mergedDetails = {
+        ...serviceDetails,
+        ...(addOns.length > 0 ? { selectedAddOns: addOns.join(", ") } : {}),
+      };
       const res = await api().post<{ booking: { id: string } }>("/bookings", {
         providerId: data?.provider.userId ?? "",
         serviceId: form.serviceId,
         scheduledAt: form.scheduledAt,
         addressText: form.addressText,
         paymentMode: form.paymentMode,
+        isUrgent: form.isUrgent,
+        serviceDetails: mergedDetails,
+        ...(couponInfo ? { couponCode: couponInfo.code } : {}),
+        ...(useWallet ? { useWallet: true } : {}),
+        ...(forFamily && form.recipientName.trim() ? { recipientName: form.recipientName.trim() } : {}),
+        ...(forFamily && form.recipientPhone.trim() ? { recipientPhone: form.recipientPhone.trim() } : {}),
       });
       setMsg(
         `Booked! ID ${res.booking.id}. ${
@@ -130,7 +270,7 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
     }
   }
 
-  if (!data) return <div className="card">Loading provider… {msg}</div>;
+  if (!data) return msg ? <div className="card">{msg}</div> : <SkeletonCards count={2} />;
 
   return (
     <div>
@@ -150,6 +290,9 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
               <span className={`pill ${data.provider.isAvailable === false ? "pill-yellow" : "pill-blue"}`}>
                 {data.provider.isAvailable === false ? "Bookings Paused" : "Accepting Bookings"}
               </span>
+              {data.provider.isEmergencyReady && (
+                <span className="pill pill-red">🚨 24×7 Emergency Ready</span>
+              )}
               {data.provider.showLocation && data.provider.lat ? (
                 <a href={`https://maps.google.com/?q=${data.provider.lat},${data.provider.lng}`} target="_blank" className="pill pill-blue">
                   📍 Get Directions
@@ -160,17 +303,121 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
 
           <SkillCard provider={data.provider} />
 
+          {(data.provider.subServices ?? []).length > 0 && (
+            <div className="card">
+              <h3 style={{ margin: "0 0 6px" }}>🧾 Add-On &amp; Sub-Service Rate Card</h3>
+              <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "#64748b" }}>
+                Check any add-ons below to include them in your booking request.
+              </p>
+              <div style={{ display: "grid", gap: 8 }}>
+                {(data.provider.subServices ?? []).map((sub) => {
+                  const checked = selectedAddOnIds.includes(sub.id);
+                  return (
+                    <label
+                      key={sub.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        padding: "8px 12px",
+                        borderRadius: 10,
+                        background: checked ? "#eff6ff" : "#f8fafc",
+                        border: checked ? "1.5px solid #2563eb" : "1px solid var(--border)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedAddOnIds((prev) =>
+                              prev.includes(sub.id) ? prev.filter((x) => x !== sub.id) : [...prev, sub.id]
+                            )
+                          }
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>{sub.name}</div>
+                          {sub.description && <div style={{ fontSize: 12, color: "#64748b" }}>{sub.description}</div>}
+                        </div>
+                      </div>
+                      <strong style={{ color: "#2563eb", whiteSpace: "nowrap" }}>
+                        ₹{sub.price} / {sub.unit}
+                      </strong>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(data.provider.staff ?? []).length > 0 && (
+            <div className="card">
+              <h3 style={{ margin: "0 0 10px" }}>👥 Verified Team Technicians</h3>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {(data.provider.staff ?? []).map((st) => (
+                  <span key={st.id} className="pill pill-blue">
+                    👤 {st.name}{st.roleTitle ? ` · ${st.roleTitle}` : ""}{st.onLeave ? " (On Leave)" : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {data.provider.showLocation && data.provider.lat != null && data.provider.lng != null && (
+            <div className="card" style={{ display: "grid", gap: 10 }}>
+              <h3 style={{ margin: 0 }}>📍 Provider Location</h3>
+              <MapView
+                markers={[
+                  {
+                    id: data.provider.id,
+                    lat: data.provider.lat,
+                    lng: data.provider.lng,
+                    title: data.provider.displayName,
+                    subtitle: data.provider.bio?.slice(0, 60),
+                  },
+                ]}
+                zoom={14}
+                height={240}
+              />
+            </div>
+          )}
+
+          <ProviderSubscriptions providerId={data.provider.id} />
+
           <div className="card">
-            <h3 style={{ margin: "0 0 12px" }}>Customer Reviews ({data.reviews.length})</h3>
+            <h3 style={{ margin: "0 0 12px" }}>Customer Reviews ({reviewsTotal || data.reviews.length})</h3>
             {data.reviews.length === 0 ? (
               <p style={{ color: "#64748b", margin: 0 }}>No reviews yet.</p>
             ) : (
-              data.reviews.map((r, i) => (
-                <div key={i} style={{ padding: "10px 0", borderBottom: "1px solid #f1f5f9" }}>
-                  <span className="pill pill-amber">★ {r.rating}</span>
-                  {r.comment && <p style={{ margin: "6px 0 0", color: "#334155", fontSize: 14 }}>{r.comment}</p>}
-                </div>
-              ))
+              <>
+                {data.reviews.map((r, i) => (
+                  <div key={r.id ?? i} style={{ padding: "10px 0", borderBottom: "1px solid #f1f5f9" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span className="pill pill-amber">★ {r.rating}</span>
+                      {r.consumer?.name && <span style={{ fontSize: 12, color: "#64748b" }}>{r.consumer.name}</span>}
+                    </div>
+                    {r.comment && <p style={{ margin: "6px 0 0", color: "#334155", fontSize: 14 }}>{r.comment}</p>}
+                    {(r.photoUrls ?? []).length > 0 && (
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                        {(r.photoUrls ?? []).map((u, idx) => (
+                          <img key={idx} src={u.startsWith("http") ? u : `${process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/v1\/?$/, "") ?? "http://localhost:4000"}${u}`} alt="Work" style={{ width: 54, height: 54, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border)" }} />
+                        ))}
+                      </div>
+                    )}
+                    {r.providerReply && (
+                      <div style={{ marginTop: 8, padding: "6px 10px", borderRadius: 8, background: "#f8fafc", fontSize: 12.5, color: "#475569" }}>
+                        <strong>Provider Reply:</strong> {r.providerReply}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {(reviewsHasMore || loadingMoreReviews) && (
+                  <div ref={reviewsSentinelRef} style={{ textAlign: "center", paddingTop: 12, color: "#64748b", fontSize: 13 }}>
+                    {loadingMoreReviews ? "Loading more reviews…" : ""}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -183,10 +430,27 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
               <select className="select" required value={form.serviceId} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
                 <option value="">Choose service</option>
                 {data.provider.services.map((s) => (
-                  <option key={s.serviceId} value={s.serviceId}>{s.service.name} — ₹{s.price}</option>
+                  <option key={s.serviceId} value={s.serviceId}>
+                    {s.service.isCustom ? "✨ " : ""}{s.service.name} — ₹{s.price}
+                  </option>
                 ))}
               </select>
             </div>
+
+            {(() => {
+              const chosen = data.provider.services.find((s) => s.serviceId === form.serviceId);
+              if (!chosen) return null;
+              return (
+                <ServiceBookingCustomizer
+                  categorySlug={chosen.service.category?.slug}
+                  categoryName={chosen.service.category?.name}
+                  serviceName={chosen.service.name}
+                  basePrice={chosen.price}
+                  value={serviceDetails}
+                  onChange={setServiceDetails}
+                />
+              );
+            })()}
 
             <div>
               <label className="field-label">Select Date</label>
@@ -260,6 +524,75 @@ export default function ProviderDetail({ params }: { params: { id: string } }) {
                 <option value="OFFLINE">Cash / UPI to provider</option>
                 <option value="ONLINE">Pay online (Razorpay)</option>
               </select>
+            </div>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={form.isUrgent}
+                onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
+              />
+              <span>🚨 Urgent / 2-Hour Express Dispatch</span>
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={forFamily}
+                onChange={(e) => setForFamily(e.target.checked)}
+              />
+              <span>👪 Book for Parents / Family Member</span>
+            </label>
+
+            {forFamily && (
+              <div style={{ display: "grid", gap: 8, padding: 10, borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)" }}>
+                <input
+                  className="input"
+                  placeholder="Family member name (e.g. Father / Mrs. Verma)"
+                  value={form.recipientName}
+                  onChange={(e) => setForm({ ...form, recipientName: e.target.value })}
+                />
+                <input
+                  className="input"
+                  placeholder="Family member phone (optional)"
+                  value={form.recipientPhone}
+                  onChange={(e) => setForm({ ...form, recipientPhone: e.target.value })}
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="field-label">Coupon Code (try WELCOME100)</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="input"
+                  placeholder="Enter coupon code"
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                />
+                <button type="button" className="btn btn-outline btn-sm" onClick={applyCoupon}>
+                  Apply
+                </button>
+              </div>
+              {couponInfo && (
+                <div style={{ fontSize: 12, color: "#15803d", fontWeight: 700, marginTop: 4 }}>
+                  ✓ {couponInfo.code} applied (-₹{couponInfo.discountAmount})
+                </div>
+              )}
+              {couponErr && (
+                <div style={{ fontSize: 12, color: "#dc2626", marginTop: 4 }}>{couponErr}</div>
+              )}
+            </div>
+
+            {walletBalance > 0 && (
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                <input type="checkbox" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} />
+                <span>💰 Use Wallet Balance (₹{walletBalance} available, up to 50% off)</span>
+              </label>
+            )}
+
+            <div style={{ fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "8px 10px", borderRadius: 8 }}>
+              🛡️ Includes <strong>7-Day Workmanship Warranty</strong> &amp; pre-work estimate approval.
             </div>
             <button type="submit" className="btn" style={{ width: "100%" }} disabled={!slotInfo.available}>
               Confirm Booking

@@ -168,7 +168,10 @@ export function createApiClient(options: ApiClientOptions) {
           delete headers[existing];
         }
       }
-    } else if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+    } else if (
+      body !== undefined &&
+      !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")
+    ) {
       headers["Content-Type"] = "application/json";
     }
     if (token) {
@@ -258,6 +261,15 @@ export function createApiClient(options: ApiClientOptions) {
         return undefined as T;
       }
       return JSON.parse(text) as T;
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      const e = err as { name?: string };
+      if (e?.name === "AbortError") throw err;
+      throw new ApiError(
+        "Unable to connect to the server. Please check your internet connection and try again.",
+        0,
+        "NETWORK_ERROR"
+      );
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
       if (opts?.signal) opts.signal.removeEventListener("abort", onExternalAbort);

@@ -417,4 +417,83 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
     };
     assert.ok(_tokens && _detail && _booking && _dashboard);
   });
+
+  it("validates ONBOARDING_MANAGER role, custom service, staff creation, and booking serviceDetails", () => {
+    assert.equal(shared.RoleSchema.parse("ONBOARDING_MANAGER"), "ONBOARDING_MANAGER");
+
+    const customWithExistingCat = shared.CreateCustomServiceSchema.parse({
+      categoryId: CUID_1,
+      name: "Solar Inverter Deep Check",
+      basePrice: "499",
+      unit: "visit",
+    });
+    assert.equal(customWithExistingCat.basePrice, 499);
+
+    const customWithNewCat = shared.CreateCustomServiceSchema.parse({
+      newCategoryName: "Drone Photography",
+      newCategoryIcon: "🚁",
+      name: "Wedding Drone Shoot",
+      basePrice: 2500,
+    });
+    assert.equal(customWithNewCat.newCategoryName, "Drone Photography");
+    assert.equal(customWithNewCat.unit, "visit");
+
+    assert.equal(
+      shared.CreateCustomServiceSchema.safeParse({
+        name: "Missing Category",
+        basePrice: 200,
+      }).success,
+      false
+    );
+
+    assert.deepEqual(
+      shared.CreateStaffUserSchema.parse({
+        phone: "7777777777",
+        name: "Onboarding Lead",
+        role: "ONBOARDING_MANAGER",
+      }),
+      {
+        phone: "7777777777",
+        name: "Onboarding Lead",
+        role: "ONBOARDING_MANAGER",
+      }
+    );
+
+    assert.deepEqual(shared.UpdateUserRoleSchema.parse({ role: "ONBOARDING_MANAGER" }), {
+      role: "ONBOARDING_MANAGER",
+    });
+
+    const bookingWithDetails = shared.CreateBookingSchema.parse({
+      providerId: CUID_1,
+      serviceId: CUID_2,
+      scheduledAt: "2026-12-01T10:00:00.000Z",
+      addressText: "12 MG Road, Bareilly",
+      paymentMode: "OFFLINE",
+      serviceDetails: { acType: "Split AC", units: 2, tonnage: "1.5 Ton" },
+    });
+    assert.deepEqual(bookingWithDetails.serviceDetails, {
+      acType: "Split AC",
+      units: 2,
+      tonnage: "1.5 Ton",
+    });
+
+    assert.equal(shared.RoleSchema.parse("EVENT_MANAGER"), "EVENT_MANAGER");
+    assert.equal(shared.RoleSchema.parse("SUPPORT_AGENT"), "SUPPORT_AGENT");
+    const acProfile = shared.resolveServiceProfile("ac-service-repair", "AC Service & Repair");
+    assert.equal(acProfile.slug, "ac-service-repair");
+    assert.ok(shared.computeEstimatedTotal(549, acProfile, { units: 2 }) > 549);
+
+    assert.equal(
+      shared.CreateCouponSchema.parse({ code: "welcome100", flatOff: 100, minOrder: 200 }).code,
+      "WELCOME100"
+    );
+    assert.equal(
+      shared.CreateEventPromoSchema.parse({ code: "mela20", discountPct: 20 }).code,
+      "MELA20"
+    );
+    assert.equal(
+      shared.VerifyOtpSchema.parse({ phone: "9999999999", otp: "123456", totpCode: "654321" }).totpCode,
+      "654321"
+    );
+  });
 });

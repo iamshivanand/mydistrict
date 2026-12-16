@@ -7,3 +7,14 @@ node_modules
 .git
 dist
 **/dist
+.env
+.env.*
+**/.env
+**/.env.*
+uploads
+**/uploads
+pgdata
+**/pgdata
+coverage
+*.log
+*.tsbuildinfo

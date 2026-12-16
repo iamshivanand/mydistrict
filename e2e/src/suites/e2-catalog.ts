@@ -62,9 +62,9 @@ export const e2CatalogTests: TestDefinition[] = [
         method: "POST",
         token: admin.adminToken,
         json: {
-          name: `Flagged ${slug}`,
+          name: `Medical & Home Nursing (${slug.slice(-4)})`,
           slug,
-          icon: "shield",
+          icon: "🩺",
           requiresLocation: true,
           requiresCertificate: true,
         },
@@ -73,7 +73,7 @@ export const e2CatalogTests: TestDefinition[] = [
       assert.equal(createRes.json?.category.requiresLocation, true);
       assert.equal(createRes.json?.category.requiresCertificate, true);
 
-      const listRes = await http.api<{ categories: Array<{ id: string }> }>("/catalog/categories", {
+      const listRes = await http.api<{ categories: Array<{ id: string }> }>("/catalog/categories?page=1&limit=100", {
         method: "GET",
       });
       assert.equal(listRes.status, 200);

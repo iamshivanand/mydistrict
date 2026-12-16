@@ -6,21 +6,49 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
+  Linking,
   StyleSheet,
 } from "react-native";
 import { api, BookingItem, getTokenSync } from "../api";
+import { COLORS } from "../theme";
 
 interface Props {
   onRequireLogin: () => void;
 }
 
 export function BookingsScreen({ onRequireLogin }: Props) {
-  const [bookings, setBookings] = useState<Array<BookingItem & { priceFinal?: number | null; priceNote?: string | null }>>([]);
+  const [bookings, setBookings] = useState<Array<BookingItem & {
+    priceFinal?: number | null;
+    priceNote?: string | null;
+    isUrgent?: boolean;
+    recipientName?: string | null;
+    quoteApprovalStatus?: string;
+    quoteProposedPrice?: number | null;
+    quoteNote?: string | null;
+    warrantyClaimedAt?: string | null;
+    providerLat?: number | null;
+    providerLng?: number | null;
+    locationUpdatedAt?: string | null;
+  }>>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [ratingText, setRatingText] = useState("5");
   const [commentText, setCommentText] = useState("");
+  const [warrantyId, setWarrantyId] = useState<string | null>(null);
+  const [warrantyText, setWarrantyText] = useState("");
+  const [disputeId, setDisputeId] = useState<string | null>(null);
+  const [disputeText, setDisputeText] = useState("");
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [subscriptions, setSubscriptions] = useState<Array<{
+    id: string;
+    status: string;
+    addressText: string;
+    plan: { title: string; cadence: string; price: number };
+    provider?: { providerProfile?: { displayName: string } | null };
+  }>>([]);
 
   async function loadBookings() {
     if (!getTokenSync()) {
@@ -30,12 +58,78 @@ export function BookingsScreen({ onRequireLogin }: Props) {
     setLoading(true);
     setMsg("");
     try {
-      const d = await api.get<{ bookings: typeof bookings }>("/bookings/mine");
+      const [d, sRes] = await Promise.all([
+        api.get<{ bookings: typeof bookings; pagination?: { hasMore: boolean } }>("/bookings/mine?page=1&limit=15"),
+        api.get<{ subscriptions: typeof subscriptions }>("/subscriptions/mine").catch(() => ({ subscriptions: [] })),
+      ]);
       setBookings(d.bookings ?? []);
+      setSubscriptions(sRes.subscriptions ?? []);
+      setPage(1);
+      setHasMore(Boolean(d.pagination?.hasMore));
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMore() {
+    if (loadingMore || !hasMore || !getTokenSync()) return;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    try {
+      const d = await api.get<{ bookings: typeof bookings; pagination?: { hasMore: boolean } }>(
+        `/bookings/mine?page=${nextPage}&limit=15`
+      );
+      setBookings((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...(d.bookings ?? []).filter((x) => !seen.has(x.id))];
+      });
+      setPage(nextPage);
+      setHasMore(Boolean(d.pagination?.hasMore));
+    } catch {
+      // ignore
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function respondQuote(bookingId: string, action: "APPROVE" | "REJECT") {
+    try {
+      await api.post(`/bookings/${bookingId}/quote-respond`, { action });
+      setMsg(`Estimate ${action === "APPROVE" ? "approved" : "declined"}.`);
+      loadBookings();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function submitWarranty(bookingId: string) {
+    if (warrantyText.trim().length < 4) return;
+    try {
+      await api.post(`/bookings/${bookingId}/warranty-claim`, { issue: warrantyText.trim() });
+      setWarrantyId(null);
+      setWarrantyText("");
+      setMsg("Warranty re-visit requested.");
+      loadBookings();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function submitDispute(bookingId: string) {
+    if (disputeText.trim().length < 5) return;
+    try {
+      await api.post("/support/disputes", {
+        bookingId,
+        category: "SERVICE_QUALITY",
+        description: disputeText.trim(),
+      });
+      setDisputeId(null);
+      setDisputeText("");
+      setMsg("✓ Support dispute submitted. Our team will review it shortly.");
+    } catch (e) {
+      setMsg((e as Error).message);
     }
   }
 
@@ -106,13 +200,59 @@ export function BookingsScreen({ onRequireLogin }: Props) {
     <View style={styles.container}>
       {msg ? <Text style={styles.banner}>{msg}</Text> : null}
       {loading ? (
-        <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 24 }} />
+        <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 24 }} />
       ) : (
         <FlatList
           data={bookings}
           keyExtractor={(b) => b.id}
           refreshing={loading}
           onRefresh={loadBookings}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            subscriptions.length > 0 ? (
+              <View style={[styles.card, { marginBottom: 10 }]}>
+                <Text style={[styles.title, { marginBottom: 6 }]}>🔁 My Subscriptions ({subscriptions.length})</Text>
+                {subscriptions.map((s) => (
+                  <View key={s.id} style={{ borderTopWidth: 1, borderTopColor: COLORS.border, paddingVertical: 8 }}>
+                    <View style={styles.rowBetween}>
+                      <Text style={{ fontWeight: "700", color: COLORS.ink }}>{s.plan.title}</Text>
+                      <Text style={styles.status}>{s.status}</Text>
+                    </View>
+                    <Text style={styles.meta}>
+                      {s.provider?.providerProfile?.displayName ?? "Provider"} · ₹{s.plan.price}/{s.plan.cadence}
+                    </Text>
+                    {s.status !== "CANCELLED" ? (
+                      <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                        <TouchableOpacity
+                          onPress={async () => {
+                            const next = s.status === "ACTIVE" ? "PAUSED" : "ACTIVE";
+                            await api.patch(`/subscriptions/${s.id}/status`, { status: next });
+                            void loadBookings();
+                          }}
+                        >
+                          <Text style={{ color: COLORS.primary, fontWeight: "700", fontSize: 12 }}>
+                            {s.status === "ACTIVE" ? "Pause" : "Resume"}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={async () => {
+                            await api.patch(`/subscriptions/${s.id}/status`, { status: "CANCELLED" });
+                            void loadBookings();
+                          }}
+                        >
+                          <Text style={{ color: "#dc2626", fontWeight: "700", fontSize: 12 }}>Cancel</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : undefined
+          }
+          ListFooterComponent={
+            loadingMore ? <ActivityIndicator size="small" color={COLORS.primary} style={{ marginVertical: 14 }} /> : undefined
+          }
           ListEmptyComponent={<Text style={styles.empty}>No bookings yet. Browse providers to book!</Text>}
           renderItem={({ item }) => {
             const total = item.priceFinal ?? item.priceQuoted;
@@ -125,8 +265,49 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                 <Text style={styles.meta}>
                   {item.paymentMode} / {item.paymentStatus} · ₹{total}
                   {item.priceNote ? ` (${item.priceNote})` : ""}
+                  {item.isUrgent ? " · 🚨 Urgent" : ""}
+                  {item.recipientName ? ` · For: ${item.recipientName}` : ""}
                 </Text>
                 <Text style={styles.meta}>{item.addressText}</Text>
+                {item.serviceDetails && Object.keys(item.serviceDetails).length > 0 ? (
+                  <Text style={styles.meta}>
+                    ⚙️ {Object.entries(item.serviceDetails).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join(" · ")}
+                  </Text>
+                ) : null}
+
+                {["CONFIRMED", "IN_PROGRESS"].includes(item.status) &&
+                item.providerLat != null &&
+                item.providerLng != null ? (
+                  <TouchableOpacity
+                    onPress={() =>
+                      void Linking.openURL(`https://maps.google.com/?q=${item.providerLat},${item.providerLng}`)
+                    }
+                    style={{ marginTop: 4 }}
+                  >
+                    <Text style={{ color: COLORS.primary, fontWeight: "700", fontSize: 12.5 }}>
+                      🛰️ Track Live Provider Location
+                      {item.locationUpdatedAt
+                        ? ` (${new Date(item.locationUpdatedAt).toLocaleTimeString()})`
+                        : ""}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                {item.quoteApprovalStatus === "PENDING" && item.quoteProposedPrice != null ? (
+                  <View style={styles.reviewBox}>
+                    <Text style={styles.meta}>
+                      Estimate: ₹{item.quoteProposedPrice}{item.quoteNote ? ` (${item.quoteNote})` : ""}
+                    </Text>
+                    <View style={styles.actions}>
+                      <TouchableOpacity style={styles.btnSmall} onPress={() => respondQuote(item.id, "APPROVE")}>
+                        <Text style={styles.btnText}>Approve ₹{item.quoteProposedPrice}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.cancelBtn} onPress={() => respondQuote(item.id, "REJECT")}>
+                        <Text style={styles.cancelText}>Decline</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null}
 
                 <View style={styles.actions}>
                   {item.status !== "COMPLETED" && item.status !== "CANCELLED" ? (
@@ -145,14 +326,58 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                     </TouchableOpacity>
                   ) : null}
                   {item.status === "COMPLETED" ? (
-                    <TouchableOpacity
-                      style={styles.secondaryBtn}
-                      onPress={() => setReviewingId(reviewingId === item.id ? null : item.id)}
-                    >
-                      <Text style={styles.secondaryText}>Rate</Text>
-                    </TouchableOpacity>
+                    <>
+                      <TouchableOpacity
+                        style={styles.secondaryBtn}
+                        onPress={() => setReviewingId(reviewingId === item.id ? null : item.id)}
+                      >
+                        <Text style={styles.secondaryText}>Rate</Text>
+                      </TouchableOpacity>
+                      {!item.warrantyClaimedAt ? (
+                        <TouchableOpacity
+                          style={styles.secondaryBtn}
+                          onPress={() => setWarrantyId(warrantyId === item.id ? null : item.id)}
+                        >
+                          <Text style={styles.secondaryText}>🛡️ Warranty</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </>
                   ) : null}
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => setDisputeId(disputeId === item.id ? null : item.id)}
+                  >
+                    <Text style={styles.secondaryText}>⚠️ Raise Dispute</Text>
+                  </TouchableOpacity>
                 </View>
+
+                {disputeId === item.id ? (
+                  <View style={styles.reviewBox}>
+                    <TextInput
+                      style={styles.input}
+                      value={disputeText}
+                      onChangeText={setDisputeText}
+                      placeholder="Describe the issue for support review..."
+                    />
+                    <TouchableOpacity style={styles.btn} onPress={() => void submitDispute(item.id)}>
+                      <Text style={styles.btnText}>Submit Dispute</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+
+                {warrantyId === item.id ? (
+                  <View style={styles.reviewBox}>
+                    <TextInput
+                      style={styles.input}
+                      value={warrantyText}
+                      onChangeText={setWarrantyText}
+                      placeholder="Describe recurring issue (7-day warranty)"
+                    />
+                    <TouchableOpacity style={styles.btn} onPress={() => submitWarranty(item.id)}>
+                      <Text style={styles.btnText}>Request Free Re-visit</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
 
                 {reviewingId === item.id ? (
                   <View style={styles.reviewBox}>
@@ -195,65 +420,66 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   card: {
-    backgroundColor: "#fff",
-    padding: 14,
-    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    padding: 15,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#e5e7eb",
+    borderColor: COLORS.border,
     marginBottom: 10,
   },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  title: { fontSize: 16, fontWeight: "700", color: "#111827" },
+  title: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
   status: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563eb",
-    backgroundColor: "#eff6ff",
-    paddingHorizontal: 8,
+    color: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  meta: { color: "#4b5563", marginTop: 4, fontSize: 13 },
+  meta: { color: COLORS.ink2, marginTop: 4, fontSize: 13 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
   secondaryBtn: {
     borderWidth: 1,
-    borderColor: "#2563eb",
-    borderRadius: 8,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  secondaryText: { color: "#2563eb", fontWeight: "600", fontSize: 12.5 },
+  secondaryText: { color: COLORS.primary, fontWeight: "600", fontSize: 12.5 },
   cancelBtn: {
     borderWidth: 1,
-    borderColor: "#fca5a5",
-    backgroundColor: "#fef2f2",
-    borderRadius: 8,
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: COLORS.dangerSoft,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  cancelText: { color: "#dc2626", fontWeight: "600", fontSize: 12.5 },
+  cancelText: { color: COLORS.danger, fontWeight: "600", fontSize: 12.5 },
   btnSmall: {
-    backgroundColor: "#2563eb",
+    backgroundColor: COLORS.primary,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 10,
     alignItems: "center",
   },
   reviewBox: { marginTop: 10, gap: 8 },
   input: {
     borderWidth: 1,
-    borderColor: "#d1d5db",
-    borderRadius: 8,
+    borderColor: COLORS.border,
+    borderRadius: 10,
     padding: 9,
-    backgroundColor: "#f9fafb",
+    backgroundColor: COLORS.bg,
   },
   btn: {
-    backgroundColor: "#2563eb",
+    backgroundColor: COLORS.primary,
     paddingHorizontal: 18,
     paddingVertical: 11,
-    borderRadius: 8,
+    borderRadius: 10,
     alignItems: "center",
   },
   btnText: { color: "#fff", fontWeight: "700" },
-  empty: { textAlign: "center", color: "#6b7280", marginTop: 24 },
+  empty: { textAlign: "center", color: COLORS.muted, marginTop: 24 },
 });

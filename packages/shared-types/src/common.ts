@@ -45,7 +45,7 @@ export type PaginationQuery = z.infer<typeof PaginationQuerySchema>;
 
 export const ApiErrorDetailsSchema = z
   .object({
-    fieldErrors: z.record(z.array(z.string())).optional(),
+    fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
     formErrors: z.array(z.string()).optional(),
   })
   .passthrough();

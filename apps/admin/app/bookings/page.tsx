@@ -1,7 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../lib/api";
 import AdminShell from "../AdminShell";
+import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
+import { downloadCsv } from "../../lib/csvExport";
 
 interface BookingRow {
   id: string;
@@ -29,6 +31,10 @@ const FILTERS = ["ALL", "REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "C
 export default function Bookings() {
   const [status, setStatus] = useState<string>("ALL");
   const [list, setList] = useState<BookingRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
 
@@ -36,9 +42,15 @@ export default function Bookings() {
     setLoading(true);
     setErr("");
     try {
-      const qs = nextStatus === "ALL" ? "" : `?status=${nextStatus}`;
-      const d = await adminApi().get<{ bookings: BookingRow[] }>(`/admin/bookings${qs}`);
-      setList(d.bookings ?? []);
+      const qs = nextStatus === "ALL" ? "" : `&status=${nextStatus}`;
+      const d = await adminApi().get<{ bookings: BookingRow[]; pagination?: { page: number; hasMore: boolean; total: number } }>(
+        `/admin/bookings?page=1&limit=25${qs}`
+      );
+      const rows = d.bookings ?? [];
+      setList(rows);
+      setPage(d.pagination?.page ?? 1);
+      setHasMore(d.pagination?.hasMore ?? false);
+      setTotal(d.pagination?.total ?? rows.length);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -46,9 +58,35 @@ export default function Bookings() {
     }
   }
 
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const qs = status === "ALL" ? "" : `&status=${status}`;
+      const d = await adminApi().get<{ bookings: BookingRow[]; pagination?: { page: number; hasMore: boolean; total: number } }>(
+        `/admin/bookings?page=${nextPage}&limit=25${qs}`
+      );
+      const nextRows = d.bookings ?? [];
+      setList((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...nextRows.filter((x) => !seen.has(x.id))];
+      });
+      setPage(d.pagination?.page ?? nextPage);
+      setHasMore(d.pagination?.hasMore ?? false);
+      if (typeof d.pagination?.total === "number") setTotal(d.pagination.total);
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, page, status]);
+
   useEffect(() => {
     load(status);
   }, [status]);
+
+  const sentinelRef = useInfiniteScroll({ hasMore, loadingMore, onLoadMore: loadMore });
 
   return (
     <AdminShell title="Bookings" breadcrumb="Booking Oversight">
@@ -69,7 +107,20 @@ export default function Bookings() {
       <div className="table-card">
         <div className="table-header">
           <span className="table-title">Platform Bookings</span>
-          <span className="table-count">{list.length}</span>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => downloadCsv(
+                "bookings.csv",
+                ["ID", "Service", "Consumer", "Provider", "Amount", "Mode", "Status", "Scheduled"],
+                list.map((b) => [b.id, b.service?.name, b.consumer?.phone, b.provider?.phone, b.priceFinal ?? b.priceQuoted, b.paymentMode, b.status, b.scheduledAt])
+              )}
+            >
+              ⬇ Export CSV
+            </button>
+            <span className="table-count">{total || list.length}</span>
+          </div>
         </div>
 
         {loading ? (
@@ -112,6 +163,11 @@ export default function Bookings() {
           </table>
         )}
       </div>
+      {(hasMore || loadingMore) && (
+        <div ref={sentinelRef} style={{ textAlign: "center", padding: "14px 0", color: "var(--text-muted)", fontSize: 13 }}>
+          {loadingMore ? "Loading more bookings…" : ""}
+        </div>
+      )}
     </AdminShell>
   );
 }

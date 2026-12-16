@@ -2,13 +2,17 @@ import { useEffect, useState } from "react";
 import {
   View,
   Text,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
+  Linking,
+  Share,
   StyleSheet,
 } from "react-native";
 import { api, type SkillCredential } from "../api";
+import * as Location from "expo-location";
+import { COLORS } from "../theme";
 
 interface ProviderLeave {
   id: string;
@@ -16,8 +20,18 @@ interface ProviderLeave {
   reason?: string | null;
 }
 
+interface StaffMember {
+  id: string;
+  name: string;
+  phone?: string | null;
+  roleTitle?: string | null;
+  onLeave: boolean;
+}
+
 interface ProviderProfile {
   id: string;
+  providerType?: "INDIVIDUAL" | "SHOP" | string;
+  shopName?: string | null;
   displayName: string;
   verificationStatus: string;
   isAvailable?: boolean;
@@ -28,6 +42,7 @@ interface ProviderProfile {
   experienceYears?: number;
   leaves?: ProviderLeave[];
   credentials?: SkillCredential[];
+  staff?: StaffMember[];
 }
 
 interface ProviderJob {
@@ -37,8 +52,11 @@ interface ProviderJob {
   paymentStatus: string;
   priceQuoted: number;
   priceFinal?: number | null;
+  assignedStaffName?: string | null;
   scheduledAt: string;
   addressText: string;
+  lat?: number | null;
+  lng?: number | null;
   service: { name: string };
   consumer?: { name?: string | null; phone: string };
 }
@@ -46,6 +64,10 @@ interface ProviderJob {
 export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () => void }) {
   const [profile, setProfile] = useState<ProviderProfile | null>(null);
   const [jobs, setJobs] = useState<ProviderJob[]>([]);
+  const [jobsPage, setJobsPage] = useState(1);
+  const [jobsHasMore, setJobsHasMore] = useState(false);
+  const [jobsTotal, setJobsTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState("");
   const [leaveDate, setLeaveDate] = useState(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
@@ -56,20 +78,67 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const [credType, setCredType] = useState<"PRIOR_WORK" | "CERTIFICATE" | "DIPLOMA">("PRIOR_WORK");
   const [credTitle, setCredTitle] = useState("");
   const [credIssuer, setCredIssuer] = useState("");
+  const [staffName, setStaffName] = useState("");
+  const [staffPhone, setStaffPhone] = useState("");
+  const [staffRole, setStaffRole] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customPrice, setCustomPrice] = useState("299");
+
+  async function createCustomService() {
+    if (!customName.trim()) return;
+    setMsg("");
+    try {
+      const res = await api.post<{ service: { id: string; name: string } }>("/catalog/custom-service", {
+        name: customName.trim(),
+        basePrice: Number(customPrice) || 299,
+      });
+      setCustomName("");
+      setMsg(`✓ Custom service "${res.service?.name ?? customName}" created!`);
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
 
   async function loadAll() {
     setLoading(true);
     try {
       const [pRes, bRes] = await Promise.all([
         api.get<{ profile: ProviderProfile | null }>("/providers/me/status"),
-        api.get<{ bookings: ProviderJob[] }>("/bookings/mine?as=provider"),
+        api.get<{ bookings: ProviderJob[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/bookings/mine?as=provider&page=1&limit=15"),
       ]);
       setProfile(pRes.profile);
-      setJobs(bRes.bookings ?? []);
+      const rows = bRes.bookings ?? [];
+      setJobs(rows);
+      setJobsPage(bRes.pagination?.page ?? 1);
+      setJobsHasMore(bRes.pagination?.hasMore ?? false);
+      setJobsTotal(bRes.pagination?.total ?? rows.length);
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMoreJobs() {
+    if (loadingMore || !jobsHasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = jobsPage + 1;
+      const bRes = await api.get<{ bookings: ProviderJob[]; pagination?: { page: number; hasMore: boolean; total: number } }>(
+        `/bookings/mine?as=provider&page=${nextPage}&limit=15`
+      );
+      const nextRows = bRes.bookings ?? [];
+      setJobs((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...nextRows.filter((x) => !seen.has(x.id))];
+      });
+      setJobsPage(bRes.pagination?.page ?? nextPage);
+      setJobsHasMore(bRes.pagination?.hasMore ?? false);
+      if (typeof bRes.pagination?.total === "number") setJobsTotal(bRes.pagination.total);
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -145,8 +214,84 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
     }
   }
 
+  async function addStaff() {
+    if (!staffName.trim()) return;
+    try {
+      await api.post("/providers/me/staff", {
+        name: staffName.trim(),
+        ...(staffPhone.trim() ? { phone: staffPhone.trim() } : {}),
+        ...(staffRole.trim() ? { roleTitle: staffRole.trim() } : {}),
+      });
+      setStaffName("");
+      setStaffPhone("");
+      setStaffRole("");
+      setMsg("Team member added!");
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function removeStaff(staffId: string) {
+    try {
+      await api.request(`/providers/me/staff/${staffId}`, "DELETE");
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function assignStaff(bookingId: string, staffNameVal: string) {
+    try {
+      await api.post(`/bookings/${bookingId}/assign-staff`, { staffName: staffNameVal });
+      setMsg(`Assigned job to ${staffNameVal}.`);
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function shareJob(j: ProviderJob) {
+    const mapUrl =
+      j.lat != null && j.lng != null ? `\nMap Pin: https://maps.google.com/?q=${j.lat},${j.lng}` : "";
+    const text = [
+      `MyDistrict Job Assignment`,
+      `Service: ${j.service?.name ?? "Service"} (₹${j.priceFinal ?? j.priceQuoted})`,
+      j.assignedStaffName ? `Assigned Technician: ${j.assignedStaffName}` : "",
+      `Customer: ${j.consumer?.name || "Customer"} (${j.consumer?.phone ?? "—"})`,
+      `Scheduled: ${new Date(j.scheduledAt).toLocaleString()}`,
+      `Address: ${j.addressText}${mapUrl}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await Share.share({ message: text });
+    } catch {
+      // user cancelled
+    }
+  }
+
+  async function shareLiveLocation(bookingId: string) {
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== "granted") {
+        setMsg("Please allow location permission to share live GPS.");
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      await api.patch(`/bookings/${bookingId}/location`, {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+      });
+      setMsg("Live GPS location shared with customer.");
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
   if (loading) {
-    return <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 36 }} />;
+    return <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 36 }} />;
   }
 
   if (!profile) {
@@ -165,36 +310,44 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const earnings = completed.reduce((s, j) => s + (j.priceFinal ?? j.priceQuoted), 0);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 28 }}>
-      {msg ? <Text style={styles.banner}>{msg}</Text> : null}
+    <FlatList
+      style={styles.container}
+      contentContainerStyle={{ paddingBottom: 28 }}
+      data={jobs}
+      keyExtractor={(j) => j.id}
+      onEndReached={() => void loadMoreJobs()}
+      onEndReachedThreshold={0.4}
+      ListHeaderComponent={
+        <>
+          {msg ? <Text style={styles.banner}>{msg}</Text> : null}
 
-      <View style={styles.card}>
-        <View style={styles.rowBetween}>
-          <View>
-            <Text style={styles.title}>{profile.displayName}</Text>
-            <Text style={styles.sub}>KYC: {profile.verificationStatus} · ★ {(profile.avgRating ?? 0).toFixed(1)}</Text>
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View>
+                <Text style={styles.title}>{profile.displayName}</Text>
+                <Text style={styles.sub}>KYC: {profile.verificationStatus} · ★ {(profile.avgRating ?? 0).toFixed(1)}</Text>
+              </View>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={toggleAvailability}>
+                <Text style={styles.secondaryText}>
+                  {profile.isAvailable === false ? "Resume" : "Pause"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.statsRow}>
+              <View style={styles.statBox}>
+                <Text style={styles.statVal}>₹{earnings}</Text>
+                <Text style={styles.statLbl}>Earnings</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statVal}>{completed.length}</Text>
+                <Text style={styles.statLbl}>Completed</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statVal}>{jobsTotal || jobs.length}</Text>
+                <Text style={styles.statLbl}>Total Jobs</Text>
+              </View>
+            </View>
           </View>
-          <TouchableOpacity style={styles.secondaryBtn} onPress={toggleAvailability}>
-            <Text style={styles.secondaryText}>
-              {profile.isAvailable === false ? "Resume" : "Pause"}
-            </Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>₹{earnings}</Text>
-            <Text style={styles.statLbl}>Earnings</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>{completed.length}</Text>
-            <Text style={styles.statLbl}>Completed</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>{jobs.length}</Text>
-            <Text style={styles.statLbl}>Total Jobs</Text>
-          </View>
-        </View>
-      </View>
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>
@@ -208,7 +361,7 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             <TouchableOpacity
               key={t}
               onPress={() => setCredType(t)}
-              style={[styles.secondaryBtn, credType === t && { backgroundColor: "#2563eb" }]}
+              style={[styles.secondaryBtn, credType === t && { backgroundColor: COLORS.primary }]}
             >
               <Text style={[styles.secondaryText, credType === t && { color: "#fff" }]}>
                 {t.replace("_", " ")}
@@ -232,10 +385,30 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
           <Text style={styles.btnText}>+ Submit Skill Proof</Text>
         </TouchableOpacity>
         {(profile.credentials ?? []).map((c) => (
-          <Text key={c.id} style={{ fontSize: 12.5, color: "#334155", marginTop: 6 }}>
+          <Text key={c.id} style={{ fontSize: 12.5, color: COLORS.ink2, marginTop: 6 }}>
             • {c.title} ({c.type}) — {c.status}
           </Text>
         ))}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>➕ Create Custom Service</Text>
+        <TextInput
+          style={styles.input}
+          value={customName}
+          onChangeText={setCustomName}
+          placeholder="Service name (e.g. Borewell Motor Repair)"
+        />
+        <TextInput
+          style={styles.input}
+          value={customPrice}
+          onChangeText={setCustomPrice}
+          keyboardType="numeric"
+          placeholder="Base Price ₹"
+        />
+        <TouchableOpacity style={styles.btn} onPress={() => void createCustomService()}>
+          <Text style={styles.btnText}>Add Custom Service</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.card}>
@@ -259,15 +432,57 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
           <View key={l.id} style={styles.leaveRow}>
             <Text style={styles.sub}>{l.date}{l.reason ? ` · ${l.reason}` : ""}</Text>
             <TouchableOpacity onPress={() => removeLeave(l.id)}>
-              <Text style={{ color: "#dc2626", fontWeight: "700" }}>Remove</Text>
+              <Text style={{ color: COLORS.danger, fontWeight: "700" }}>Remove</Text>
             </TouchableOpacity>
           </View>
         ))}
       </View>
 
-      <Text style={[styles.sectionTitle, { marginLeft: 4, marginBottom: 8 }]}>Assigned Jobs ({jobs.length})</Text>
-      {jobs.map((j) => (
-        <View key={j.id} style={styles.card}>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>
+          {profile.providerType === "SHOP" ? "🏪 Shop Team & Technicians" : "👥 Team / Staff (For Shops)"}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={staffName}
+          onChangeText={setStaffName}
+          placeholder="Technician Name (e.g. Raju Kumar)"
+        />
+        <TextInput
+          style={styles.input}
+          value={staffPhone}
+          onChangeText={setStaffPhone}
+          placeholder="Phone (optional)"
+          keyboardType="phone-pad"
+        />
+        <TextInput
+          style={styles.input}
+          value={staffRole}
+          onChangeText={setStaffRole}
+          placeholder="Trade / Role (e.g. Electrician)"
+        />
+        <TouchableOpacity style={styles.btn} onPress={() => void addStaff()}>
+          <Text style={styles.btnText}>+ Add Employee</Text>
+        </TouchableOpacity>
+        {(profile.staff ?? []).map((st) => (
+          <View key={st.id} style={styles.leaveRow}>
+            <Text style={styles.sub}>
+              👤 {st.name}{st.roleTitle ? ` (${st.roleTitle})` : ""}{st.phone ? ` · ${st.phone}` : ""}
+            </Text>
+            <TouchableOpacity onPress={() => void removeStaff(st.id)}>
+              <Text style={{ color: COLORS.danger, fontWeight: "700" }}>Remove</Text>
+            </TouchableOpacity>
+          </View>
+        ))}
+      </View>
+
+      <Text style={[styles.sectionTitle, { marginLeft: 4, marginBottom: 8 }]}>
+        Assigned Jobs ({jobsTotal || jobs.length})
+      </Text>
+        </>
+      }
+      renderItem={({ item: j }) => (
+        <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.jobTitle}>{j.service?.name} · ₹{j.priceFinal ?? j.priceQuoted}</Text>
             <Text style={styles.pill}>{j.status}</Text>
@@ -276,6 +491,59 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             {j.consumer?.name || "Customer"} ({j.consumer?.phone ?? "—"})
           </Text>
           <Text style={styles.sub}>{j.addressText}</Text>
+          {j.lat != null && j.lng != null ? (
+            <TouchableOpacity
+              onPress={() => void Linking.openURL(`https://maps.google.com/?q=${j.lat},${j.lng}`)}
+              style={{ alignSelf: "flex-start", paddingVertical: 4 }}
+            >
+              <Text style={{ color: COLORS.primary, fontWeight: "700", fontSize: 12.5 }}>
+                📍 Open Customer Map Pin ({j.lat.toFixed(4)}, {j.lng.toFixed(4)})
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {j.assignedStaffName ? (
+            <Text style={{ fontSize: 12.5, fontWeight: "700", color: COLORS.teal }}>
+              👷 Assigned to: {j.assignedStaffName}
+            </Text>
+          ) : null}
+
+          {j.status !== "COMPLETED" && j.status !== "CANCELLED" ? (
+            <View style={{ gap: 6, marginTop: 4 }}>
+              {(profile.staff ?? []).length > 0 ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {(profile.staff ?? []).map((st) => (
+                    <TouchableOpacity
+                      key={st.id}
+                      style={[
+                        styles.secondaryBtn,
+                        j.assignedStaffName === st.name && { backgroundColor: COLORS.primarySoft },
+                      ]}
+                      onPress={() => void assignStaff(j.id, st.name)}
+                    >
+                      <Text style={styles.secondaryText}>Assign: {st.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <TouchableOpacity
+                  style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
+                  onPress={() => void shareJob(j)}
+                >
+                  <Text style={styles.secondaryText}>📤 Share Job with Technician</Text>
+                </TouchableOpacity>
+                {["CONFIRMED", "IN_PROGRESS"].includes(j.status) ? (
+                  <TouchableOpacity
+                    style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
+                    onPress={() => void shareLiveLocation(j.id)}
+                  >
+                    <Text style={styles.secondaryText}>🛰️ Share Live Location</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
 
           {j.status === "REQUESTED" ? (
             <View style={styles.actionRow}>
@@ -283,7 +551,7 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
                 <Text style={styles.btnText}>Accept</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.cancelBtn, { flex: 1 }]} onPress={() => updateStatus(j.id, "CANCELLED")}>
-                <Text style={{ color: "#dc2626", fontWeight: "700" }}>Decline</Text>
+                <Text style={{ color: COLORS.danger, fontWeight: "700" }}>Decline</Text>
               </TouchableOpacity>
             </View>
           ) : null}
@@ -322,32 +590,39 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             </View>
           ) : null}
         </View>
-      ))}
-    </ScrollView>
+      )}
+      ListFooterComponent={
+        loadingMore ? (
+          <View style={{ paddingVertical: 14 }}>
+            <ActivityIndicator color={COLORS.primary} />
+          </View>
+        ) : undefined
+      }
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 14 },
+  container: { flex: 1, padding: 14, backgroundColor: COLORS.bg },
   center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 12 },
-  banner: { backgroundColor: "#eff6ff", color: "#1d4ed8", padding: 10, borderRadius: 8, marginBottom: 10, fontWeight: "600" },
-  card: { backgroundColor: "#fff", padding: 14, borderRadius: 12, borderWidth: 1, borderColor: "#e2e8f0", marginBottom: 12, gap: 8 },
+  banner: { backgroundColor: COLORS.primarySoft, color: COLORS.primary, padding: 10, borderRadius: 10, marginBottom: 10, fontWeight: "600", borderWidth: 1, borderColor: COLORS.primaryBorder },
+  card: { backgroundColor: COLORS.surface, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, marginBottom: 12, gap: 8 },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  title: { fontSize: 18, fontWeight: "800", color: "#0f172a" },
-  jobTitle: { fontSize: 15, fontWeight: "700", color: "#0f172a" },
-  sub: { fontSize: 13, color: "#64748b" },
-  sectionTitle: { fontSize: 15, fontWeight: "700", color: "#0f172a" },
+  title: { fontSize: 18, fontWeight: "800", color: COLORS.ink },
+  jobTitle: { fontSize: 15, fontWeight: "700", color: COLORS.ink },
+  sub: { fontSize: 13, color: COLORS.muted },
+  sectionTitle: { fontSize: 15, fontWeight: "700", color: COLORS.ink },
   statsRow: { flexDirection: "row", gap: 8, marginTop: 6 },
-  statBox: { flex: 1, backgroundColor: "#f8fafc", padding: 10, borderRadius: 10, alignItems: "center" },
-  statVal: { fontSize: 17, fontWeight: "800", color: "#0f172a" },
-  statLbl: { fontSize: 11, color: "#64748b" },
-  input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9, backgroundColor: "#f8fafc" },
-  btn: { backgroundColor: "#2563eb", paddingVertical: 11, paddingHorizontal: 14, borderRadius: 8, alignItems: "center" },
+  statBox: { flex: 1, backgroundColor: COLORS.bg, padding: 10, borderRadius: 10, alignItems: "center", borderWidth: 1, borderColor: COLORS.border },
+  statVal: { fontSize: 17, fontWeight: "800", color: COLORS.ink },
+  statLbl: { fontSize: 11, color: COLORS.muted },
+  input: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 9, backgroundColor: COLORS.bg, color: COLORS.ink },
+  btn: { backgroundColor: COLORS.primary, paddingVertical: 11, paddingHorizontal: 14, borderRadius: 10, alignItems: "center" },
   btnText: { color: "#fff", fontWeight: "700" },
-  secondaryBtn: { borderWidth: 1, borderColor: "#2563eb", paddingVertical: 7, paddingHorizontal: 12, borderRadius: 8 },
-  secondaryText: { color: "#2563eb", fontWeight: "700", fontSize: 12.5 },
-  cancelBtn: { borderWidth: 1, borderColor: "#fca5a5", backgroundColor: "#fef2f2", paddingVertical: 11, borderRadius: 8, alignItems: "center" },
+  secondaryBtn: { borderWidth: 1, borderColor: COLORS.primaryBorder, backgroundColor: COLORS.primarySoft, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 8 },
+  secondaryText: { color: COLORS.primary, fontWeight: "700", fontSize: 12.5 },
+  cancelBtn: { borderWidth: 1, borderColor: COLORS.dangerBorder, backgroundColor: COLORS.dangerSoft, paddingVertical: 11, borderRadius: 10, alignItems: "center" },
   actionRow: { flexDirection: "row", gap: 8, marginTop: 8 },
-  pill: { fontSize: 11, fontWeight: "700", color: "#1d4ed8", backgroundColor: "#eff6ff", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  leaveRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 6, borderTopWidth: 1, borderTopColor: "#f1f5f9" },
+  pill: { fontSize: 11, fontWeight: "700", color: COLORS.primary, backgroundColor: COLORS.primarySoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  leaveRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 6, borderTopWidth: 1, borderTopColor: COLORS.border },
 });

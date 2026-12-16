@@ -2,16 +2,26 @@ import { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, loadStoredToken, ProviderSummary } from "./src/api";
+import { hasCompletedOnboarding, setCompletedOnboarding } from "./src/cache";
+import { SplashScreen } from "./src/components/SplashScreen";
+import { OnboardingScreen } from "./src/screens/OnboardingScreen";
+import { COLORS } from "./src/theme";
 import { BrowseScreen } from "./src/screens/BrowseScreen";
 import { ProviderDetailScreen } from "./src/screens/ProviderDetailScreen";
 import { BookingsScreen } from "./src/screens/BookingsScreen";
 import { AccountScreen } from "./src/screens/AccountScreen";
 import { ProviderJobsScreen } from "./src/screens/ProviderJobsScreen";
 import { BecomeProviderScreen } from "./src/screens/BecomeProviderScreen";
+import { CommunityScreen } from "./src/screens/CommunityScreen";
+import { EventsScreen } from "./src/screens/EventsScreen";
+import { JobsScreen } from "./src/screens/JobsScreen";
+import { SubscriptionsScreen } from "./src/screens/SubscriptionsScreen";
 
-type Tab = "browse" | "bookings" | "provider" | "account";
+type Tab = "browse" | "events" | "community" | "bookings" | "provider" | "jobs" | "subscriptions" | "account";
+type LaunchPhase = "splash" | "onboarding" | "auth" | "main";
 
 export default function App() {
+  const [phase, setPhase] = useState<LaunchPhase>("splash");
   const [tab, setTab] = useState<Tab>("browse");
   const [selectedProvider, setSelectedProvider] = useState<ProviderSummary | null>(null);
   const [showBecomeProvider, setShowBecomeProvider] = useState(false);
@@ -32,11 +42,24 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadStoredToken().then((t) => {
+    let active = true;
+    const minSplash = new Promise((res) => setTimeout(res, 1100));
+    Promise.all([loadStoredToken(), hasCompletedOnboarding(), minSplash]).then(([t, onboarded]) => {
+      if (!active) return;
       const ok = Boolean(t);
       setLoggedIn(ok);
       refreshRole(ok);
+      if (ok) {
+        setPhase("main");
+      } else if (!onboarded) {
+        setPhase("onboarding");
+      } else {
+        setPhase("auth");
+      }
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   function switchTab(next: Tab) {
@@ -47,6 +70,8 @@ export default function App() {
 
   const tabs = [
     { key: "browse" as const, label: "Explore", icon: "🔍" },
+    { key: "events" as const, label: "Events", icon: "🎟️" },
+    { key: "community" as const, label: "Community", icon: "📢" },
     ...(loggedIn ? [{ key: "bookings" as const, label: "Bookings", icon: "📋" }] : []),
     ...(loggedIn && isProvider
       ? [{ key: "provider" as const, label: "Jobs", icon: "🛠️" }]
@@ -54,10 +79,79 @@ export default function App() {
     { key: "account" as const, label: loggedIn ? "Account" : "Login", icon: "👤" },
   ];
 
+  if (phase === "splash") {
+    return (
+      <SafeAreaProvider>
+        <StatusBar barStyle="light-content" />
+        <SplashScreen />
+      </SafeAreaProvider>
+    );
+  }
+
+  if (phase === "onboarding") {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.safe}>
+          <StatusBar barStyle="dark-content" />
+          <OnboardingScreen
+            onDone={() => {
+              void setCompletedOnboarding();
+              setPhase("auth");
+            }}
+          />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
+
+  if (phase === "auth" && !loggedIn) {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.safe}>
+          <StatusBar barStyle="dark-content" />
+          <View style={styles.header}>
+            <View style={styles.brandRow}>
+              <View style={styles.brandMark}>
+                <Text style={styles.brandMarkText}>M</Text>
+              </View>
+              <View>
+                <Text style={styles.brand}>MyDistrict</Text>
+                <Text style={styles.tagline}>Local Verified Services</Text>
+              </View>
+            </View>
+          </View>
+          <AccountScreen
+            loggedIn={false}
+            onAuthChange={(val) => {
+              setLoggedIn(val);
+              refreshRole(val);
+              if (val) {
+                setPhase("main");
+                switchTab("browse");
+              }
+            }}
+            onOpenBecomeProvider={() => {
+              setPhase("main");
+              setShowBecomeProvider(true);
+            }}
+            onOpenProviderHub={() => {
+              setPhase("main");
+              switchTab("provider");
+            }}
+            onBrowseAsGuest={() => {
+              setPhase("main");
+              switchTab("browse");
+            }}
+          />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
+
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe}>
-        <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+        <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <View style={styles.brandMark}>
@@ -103,12 +197,28 @@ export default function App() {
                 <BrowseScreen onSelectProvider={(p) => setSelectedProvider(p)} />
               ) : null}
 
+              {tab === "events" ? (
+                <EventsScreen onRequireLogin={() => switchTab("account")} />
+              ) : null}
+
+              {tab === "community" ? (
+                <CommunityScreen onRequireLogin={() => switchTab("account")} />
+              ) : null}
+
               {tab === "bookings" ? (
                 <BookingsScreen onRequireLogin={() => switchTab("account")} />
               ) : null}
 
               {tab === "provider" ? (
                 <ProviderJobsScreen onBecomeProvider={() => setShowBecomeProvider(true)} />
+              ) : null}
+
+              {tab === "jobs" ? (
+                <JobsScreen onRequireLogin={() => switchTab("account")} />
+              ) : null}
+
+              {tab === "subscriptions" ? (
+                <SubscriptionsScreen onRequireLogin={() => switchTab("account")} />
               ) : null}
 
               {tab === "account" ? (
@@ -118,9 +228,12 @@ export default function App() {
                     setLoggedIn(val);
                     refreshRole(val);
                     if (val) switchTab("browse");
+                    else setPhase("auth");
                   }}
                   onOpenBecomeProvider={() => setShowBecomeProvider(true)}
                   onOpenProviderHub={() => switchTab("provider")}
+                  onOpenJobs={() => switchTab("jobs")}
+                  onOpenSubscriptions={() => switchTab("subscriptions")}
                 />
               ) : null}
             </>
@@ -152,7 +265,7 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bg,
   },
   header: {
     flexDirection: "row",
@@ -160,40 +273,40 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: "#e2e8f0",
+    borderBottomColor: COLORS.border,
   },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   brandMark: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: "#2563eb",
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: COLORS.primary,
     alignItems: "center",
     justifyContent: "center",
   },
   brandMarkText: { color: "#fff", fontSize: 17, fontWeight: "800" },
-  brand: { fontSize: 18, fontWeight: "800", color: "#0f172a", letterSpacing: -0.3 },
-  tagline: { fontSize: 11, color: "#64748b", fontWeight: "500" },
-  badge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
-  badgeActive: { backgroundColor: "#ecfdf5" },
-  badgeGuest: { backgroundColor: "#eff6ff" },
+  brand: { fontSize: 18, fontWeight: "800", color: COLORS.ink, letterSpacing: -0.3 },
+  tagline: { fontSize: 11, color: COLORS.muted, fontWeight: "500" },
+  badge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
+  badgeActive: { backgroundColor: COLORS.successSoft, borderColor: COLORS.successBorder },
+  badgeGuest: { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primaryBorder },
   badgeText: { fontSize: 12, fontWeight: "700" },
-  badgeTextActive: { color: "#059669" },
-  badgeTextGuest: { color: "#2563eb" },
+  badgeTextActive: { color: COLORS.success },
+  badgeTextGuest: { color: COLORS.primary },
   body: { flex: 1 },
   tabBar: {
     flexDirection: "row",
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.surface,
     borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
+    borderTopColor: COLORS.border,
     paddingBottom: 6,
     paddingTop: 4,
   },
   tabItem: { flex: 1, paddingVertical: 8, alignItems: "center", gap: 2 },
-  tabItemActive: { borderTopWidth: 2, borderTopColor: "#2563eb" },
+  tabItemActive: { borderTopWidth: 2, borderTopColor: COLORS.primary },
   tabIcon: { fontSize: 16 },
-  tabText: { fontSize: 12, fontWeight: "600", color: "#64748b" },
-  tabTextActive: { color: "#2563eb", fontWeight: "700" },
+  tabText: { fontSize: 12, fontWeight: "600", color: COLORS.muted },
+  tabTextActive: { color: COLORS.primary, fontWeight: "700" },
 });

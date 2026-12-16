@@ -1,12 +1,12 @@
-import { Request, Response, NextFunction } from "express";
-import { ZodSchema } from "zod";
+import { FastifyRequest, FastifyReply } from "fastify";
+import { ZodTypeAny } from "zod";
 
-export const validate = (schema: ZodSchema, src: "body" | "query" | "params" = "body") =>
-  (req: Request, res: Response, next: NextFunction) => {
+export const validate =
+  (schema: ZodTypeAny, src: "body" | "query" | "params" = "body") =>
+  async (req: FastifyRequest, reply: FastifyReply) => {
     const parsed = schema.safeParse(req[src]);
     if (!parsed.success) {
-      return res.status(400).json({ error: "Validation failed", details: parsed.error.flatten() });
+      return reply.code(400).send({ error: "Validation failed", details: parsed.error.flatten() });
     }
     (req as unknown as Record<string, unknown>)[src] = parsed.data;
-    next();
   };

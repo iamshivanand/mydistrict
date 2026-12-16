@@ -2,6 +2,9 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, clearAuthTokens, getStoredToken } from "../../lib/api";
+import { getPreferredDistrictId, setPreferredDistrictId } from "../../lib/cache";
+import { getStoredLang, setStoredLang, STRINGS, type Lang } from "../../lib/i18n";
+import { useRealtime } from "../../lib/useRealtime";
 
 interface MeUser {
   id: string;
@@ -26,6 +29,28 @@ export function SiteHeader() {
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [unread, setUnread] = useState(0);
   const [bellOpen, setBellOpen] = useState(false);
+  const [lang, setLang] = useState<Lang>("en");
+  const [districts, setDistricts] = useState<Array<{ id: string; name: string }>>([]);
+  const [activeDistrictId, setActiveDistrictId] = useState("");
+
+  useEffect(() => {
+    setLang(getStoredLang());
+    setActiveDistrictId(getPreferredDistrictId() ?? "");
+    api()
+      .get<{ districts: Array<{ id: string; name: string }> }>("/catalog/districts")
+      .then((d) => {
+        const list = d.districts ?? [];
+        setDistricts(list);
+        if (!getPreferredDistrictId() && list[0]) {
+          setActiveDistrictId(list[0].id);
+          setPreferredDistrictId(list[0].id);
+        }
+      })
+      .catch(() => {});
+    const onLang = () => setLang(getStoredLang());
+    window.addEventListener("md-lang-change", onLang);
+    return () => window.removeEventListener("md-lang-change", onLang);
+  }, []);
 
   async function syncAuth() {
     const tok = getStoredToken();
@@ -65,6 +90,15 @@ export function SiteHeader() {
     };
   }, []);
 
+  useRealtime(
+    (type) => {
+      if (type === "notification" || type === "booking_update" || type === "job_bid") {
+        void syncAuth();
+      }
+    },
+    Boolean(user)
+  );
+
   async function markAllRead() {
     try {
       await api().post("/notifications/read-all", {});
@@ -82,27 +116,60 @@ export function SiteHeader() {
     router.push("/");
   }
 
+  const t = STRINGS[lang];
   const navItems = [
-    { href: "/", label: "Home" },
-    { href: "/providers", label: "Services" },
+    { href: "/", label: t.home },
+    { href: "/providers", label: t.services },
+    { href: "/events", label: t.events || "Events" },
+    { href: "/jobs", label: t.jobs || "Jobs" },
     ...(user
       ? [
-          { href: "/bookings", label: "My Bookings" },
+          { href: "/bookings", label: t.myBookings },
+          { href: "/community", label: t.community },
           user.role === "PROVIDER"
-            ? { href: "/provider-dashboard", label: "Provider Hub" }
-            : { href: "/become-provider", label: "Become Provider" },
+            ? { href: "/provider-dashboard", label: t.providerHub }
+            : { href: "/become-provider", label: t.becomeProvider },
         ]
-      : []),
-    { href: "/help", label: "Help" },
+      : [{ href: "/community", label: t.community }]),
+  ];
+
+  const mobileTabs = [
+    { href: "/", icon: "🏠", label: t.home },
+    { href: "/providers", icon: "🛠️", label: t.services },
+    { href: "/events", icon: "🎟️", label: "Events" },
+    { href: "/bookings", icon: "📋", label: "Bookings" },
+    { href: user ? "/account" : "/login", icon: "👤", label: user ? "Account" : t.signIn },
   ];
 
   return (
-    <header className="site-header">
-      <div className="nav-inner">
-        <a href="/" className="brand">
-          <span className="brand-mark">M</span>
-          <span>MyDistrict</span>
-        </a>
+    <>
+      <header className="site-header">
+        <div className="nav-inner">
+          <a href="/" className="brand">
+            <span className="brand-mark">M</span>
+            <span>MyDistrict</span>
+          </a>
+
+          {districts.length > 0 && (
+            <div className="district-pill" title="Active District">
+              <span>📍</span>
+              <select
+                aria-label="Select District"
+                value={activeDistrictId}
+                onChange={(e) => {
+                  setActiveDistrictId(e.target.value);
+                  setPreferredDistrictId(e.target.value);
+                  window.location.reload();
+                }}
+              >
+                {districts.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
         <nav className="nav-links">
           {navItems.map((item) => {
@@ -120,11 +187,24 @@ export function SiteHeader() {
           })}
         </nav>
 
-        <div className="nav-actions" style={{ position: "relative" }}>
+        <div className="nav-actions" style={{ position: "relative", display: "flex", alignItems: "center", gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setStoredLang(lang === "en" ? "hi" : "en")}
+            title="Switch Language"
+          >
+            {lang === "en" ? "हिन्दी" : "EN"}
+          </button>
           {!ready ? (
-            <a href="/login" className="nav-cta">
-              Sign In
-            </a>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <a href="/login" className="btn btn-outline btn-sm">
+                Sign In
+              </a>
+              <a href="/signup" className="nav-cta">
+                Sign Up
+              </a>
+            </div>
           ) : user ? (
             <>
               <button
@@ -188,16 +268,38 @@ export function SiteHeader() {
                 <span>{user.name || user.phone}</span>
               </a>
               <button type="button" onClick={handleLogout} className="btn btn-outline btn-sm">
-                Sign Out
+                {t.signOut}
               </button>
             </>
           ) : (
-            <a href="/login" className="nav-cta">
-              Sign In
-            </a>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <a href="/login" className="btn btn-outline btn-sm">
+                Sign In
+              </a>
+              <a href="/signup" className="nav-cta">
+                Sign Up
+              </a>
+            </div>
           )}
         </div>
-      </div>
-    </header>
+        </div>
+      </header>
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
+        {mobileTabs.map((tab) => {
+          const active = tab.href === "/" ? pathname === "/" : pathname?.startsWith(tab.href);
+          return (
+            <a
+              key={tab.href}
+              href={tab.href}
+              className={`mobile-bottom-link${active ? " active" : ""}`}
+            >
+              <span style={{ fontSize: 18 }}>{tab.icon}</span>
+              <span>{tab.label}</span>
+            </a>
+          );
+        })}
+      </nav>
+    </>
   );
 }

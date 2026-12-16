@@ -1,20 +1,46 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, API_FILES, getStoredToken } from "../../lib/api";
 import { SkillCard, type SkillCredentialItem } from "../components/SkillCard";
+import { FlyerStudio } from "../components/FlyerStudio";
+import { ServiceDetailsBadges } from "../components/ServiceSpecificUI";
+import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
+import { useRealtime } from "../../lib/useRealtime";
 
 interface ProviderService {
   serviceId: string;
   price: number;
   active: boolean;
-  service: { id: string; name: string; basePrice: number };
+  service: {
+    id: string;
+    name: string;
+    basePrice: number;
+    unit?: string;
+    isCustom?: boolean;
+    category?: { id: string; name: string } | null;
+  };
+}
+
+interface CatalogCategoryOption {
+  id: string;
+  name: string;
+  icon?: string | null;
+  services: { id: string; name: string; basePrice: number; unit?: string }[];
 }
 
 interface ProviderLeave {
   id: string;
   date: string;
   reason?: string | null;
+}
+
+interface StaffMember {
+  id: string;
+  name: string;
+  phone?: string | null;
+  roleTitle?: string | null;
+  onLeave: boolean;
 }
 
 interface ProviderProfile {
@@ -24,6 +50,7 @@ interface ProviderProfile {
   rejectionReason?: string | null;
   avgRating?: number;
   isAvailable?: boolean;
+  isEmergencyReady?: boolean;
   workStartHour?: number;
   workEndHour?: number;
   skillCardNumber?: string | null;
@@ -34,6 +61,9 @@ interface ProviderProfile {
   services: ProviderService[];
   leaves?: ProviderLeave[];
   credentials?: SkillCredentialItem[];
+  staff?: StaffMember[];
+  subServices?: Array<{ id: string; name: string; price: number; unit: string }>;
+  coveredPincodes?: string[];
 }
 
 interface ProviderBooking {
@@ -44,6 +74,16 @@ interface ProviderBooking {
   priceQuoted: number;
   priceFinal?: number | null;
   priceNote?: string | null;
+  isUrgent?: boolean;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
+  issuePhotoUrls?: string[];
+  quoteApprovalStatus?: string;
+  quoteProposedPrice?: number | null;
+  warrantyClaimedAt?: string | null;
+  warrantyIssue?: string | null;
+  assignedStaffName?: string | null;
+  serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText: string;
   service: { name: string };
@@ -54,6 +94,10 @@ export default function ProviderDashboardPage() {
   const router = useRouter();
   const [profile, setProfile] = useState<ProviderProfile | null>(null);
   const [bookings, setBookings] = useState<ProviderBooking[]>([]);
+  const [bookingsPage, setBookingsPage] = useState(1);
+  const [bookingsHasMore, setBookingsHasMore] = useState(false);
+  const [bookingsTotal, setBookingsTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [otpByBooking, setOtpByBooking] = useState<Record<string, string>>({});
   const [finalByBooking, setFinalByBooking] = useState<Record<string, string>>({});
@@ -70,18 +114,77 @@ export default function ProviderDashboardPage() {
   const [credYear, setCredYear] = useState("");
   const [credDesc, setCredDesc] = useState("");
   const [credFile, setCredFile] = useState<File | null>(null);
+  const [staffName, setStaffName] = useState("");
+  const [staffPhone, setStaffPhone] = useState("");
+  const [staffRole, setStaffRole] = useState("");
+  const [quotePriceByBooking, setQuotePriceByBooking] = useState<Record<string, string>>({});
+  const [quoteNoteByBooking, setQuoteNoteByBooking] = useState<Record<string, string>>({});
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [chatMsgs, setChatMsgs] = useState<{ id: string; senderRole: string; body: string }[]>([]);
+  const [chatText, setChatText] = useState("");
+  const [catalogCats, setCatalogCats] = useState<CatalogCategoryOption[]>([]);
+  const [addSvcId, setAddSvcId] = useState("");
+  const [addSvcPrice, setAddSvcPrice] = useState("299");
+  const [customCatId, setCustomCatId] = useState("");
+  const [customNewCat, setCustomNewCat] = useState("");
+  const [customNewIcon, setCustomNewIcon] = useState("✨");
+  const [customSvcName, setCustomSvcName] = useState("");
+  const [customSvcPrice, setCustomSvcPrice] = useState("399");
+  const [customSvcUnit, setCustomSvcUnit] = useState("visit");
+  const [customSvcDesc, setCustomSvcDesc] = useState("");
+  const [creatingCustom, setCreatingCustom] = useState(false);
+  const [providerSubs, setProviderSubs] = useState<Array<{
+    id: string;
+    status: string;
+    addressText: string;
+    pausedUntil?: string | null;
+    plan: { title: string; cadence: string; price: number };
+    consumer?: { name?: string | null; phone: string };
+  }>>([]);
+  const [analytics, setAnalytics] = useState<{
+    cardViews: number;
+    cardShares: number;
+    totalBookings: number;
+    completedCount: number;
+    conversionRatePct: number;
+  } | null>(null);
+  const [provReviews, setProvReviews] = useState<Array<{
+    id: string;
+    bookingId: string;
+    rating: number;
+    comment?: string | null;
+    providerReply?: string | null;
+    consumer?: { name?: string | null; phone: string };
+    booking?: { service?: { name: string } };
+  }>>([]);
+  const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [coverageInput, setCoverageInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ text: string; kind: "ok" | "err" } | null>(null);
 
   async function loadAll() {
     setLoading(true);
     try {
-      const [statusRes, bookingsRes] = await Promise.all([
+      const [statusRes, bookingsRes, catRes, subRes, analyticsRes] = await Promise.all([
         api().get<{ profile: ProviderProfile | null }>("/providers/me/status"),
-        api().get<{ bookings: ProviderBooking[] }>("/bookings/mine?as=provider"),
+        api().get<{ bookings: ProviderBooking[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/bookings/mine?as=provider&page=1&limit=15"),
+        api().get<{ categories: CatalogCategoryOption[] }>("/catalog/categories?page=1&limit=100").catch(() => ({ categories: [] })),
+        api().get<{ subscriptions: typeof providerSubs }>("/subscriptions/mine?as=provider").catch(() => ({ subscriptions: [] })),
+        api().get<{ analytics: typeof analytics; reviews: typeof provReviews }>("/providers/me/analytics").catch(() => ({ analytics: null, reviews: [] })),
       ]);
       setProfile(statusRes.profile);
-      setBookings(bookingsRes.bookings ?? []);
+      setCatalogCats(catRes.categories ?? []);
+      setProviderSubs(subRes.subscriptions ?? []);
+      setAnalytics(analyticsRes.analytics ?? null);
+      setProvReviews(analyticsRes.reviews ?? []);
+      if (statusRes.profile?.coveredPincodes) {
+        setCoverageInput(statusRes.profile.coveredPincodes.join(", "));
+      }
+      const rows = bookingsRes.bookings ?? [];
+      setBookings(rows);
+      setBookingsPage(bookingsRes.pagination?.page ?? 1);
+      setBookingsHasMore(bookingsRes.pagination?.hasMore ?? false);
+      setBookingsTotal(bookingsRes.pagination?.total ?? rows.length);
       if (statusRes.profile) {
         setWorkStart(statusRes.profile.workStartHour ?? 9);
         setWorkEnd(statusRes.profile.workEndHour ?? 19);
@@ -107,6 +210,43 @@ export default function ProviderDashboardPage() {
     }
     loadAll();
   }, [router]);
+
+  useRealtime((type) => {
+    if (type === "booking_update") {
+      void loadAll();
+    } else if (type === "chat_message" && chatId) {
+      api().get<{ messages: typeof chatMsgs }>(`/bookings/${chatId}/messages`).then((r) => setChatMsgs(r.messages ?? [])).catch(() => {});
+    }
+  });
+
+  const loadMoreJobs = useCallback(async () => {
+    if (loadingMore || !bookingsHasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = bookingsPage + 1;
+      const res = await api().get<{ bookings: ProviderBooking[]; pagination?: { page: number; hasMore: boolean; total: number } }>(
+        `/bookings/mine?as=provider&page=${nextPage}&limit=15`
+      );
+      const nextRows = res.bookings ?? [];
+      setBookings((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...nextRows.filter((x) => !seen.has(x.id))];
+      });
+      setBookingsPage(res.pagination?.page ?? nextPage);
+      setBookingsHasMore(res.pagination?.hasMore ?? false);
+      if (typeof res.pagination?.total === "number") setBookingsTotal(res.pagination.total);
+    } catch (e) {
+      setMsg({ text: String(e), kind: "err" });
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, bookingsHasMore, bookingsPage]);
+
+  const jobsSentinelRef = useInfiniteScroll({
+    hasMore: bookingsHasMore,
+    loadingMore,
+    onLoadMore: loadMoreJobs,
+  });
 
   async function updateBooking(id: string, status: "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED") {
     setMsg(null);
@@ -178,6 +318,112 @@ export default function ProviderDashboardPage() {
     } catch (err) {
       setMsg({ text: (err as Error).message, kind: "err" });
     }
+  }
+
+  async function toggleEmergency(nextVal: boolean) {
+    setMsg(null);
+    try {
+      await api().put("/providers/me/availability", { isEmergencyReady: nextVal });
+      setMsg({ text: nextVal ? "24×7 Emergency Ready enabled." : "Emergency Ready disabled.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function addStaff(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await api().post("/providers/me/staff", {
+        name: staffName.trim(),
+        ...(staffPhone.trim() ? { phone: staffPhone.trim() } : {}),
+        ...(staffRole.trim() ? { roleTitle: staffRole.trim() } : {}),
+      });
+      setStaffName("");
+      setStaffPhone("");
+      setStaffRole("");
+      setMsg({ text: "Team member added.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function removeStaff(id: string) {
+    try {
+      await api().request(`/providers/me/staff/${id}`, "DELETE");
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function assignStaff(bookingId: string, name: string) {
+    try {
+      await api().patch(`/bookings/${bookingId}/assign-staff`, { staffName: name });
+      setMsg({ text: name ? `Assigned to ${name}.` : "Staff unassigned.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  function shareLiveLocation(bookingId: string) {
+    if (!navigator.geolocation) {
+      setMsg({ text: "Geolocation is not supported in this browser.", kind: "err" });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          await api().patch(`/bookings/${bookingId}/location`, {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+          setMsg({ text: "Live location shared with customer.", kind: "ok" });
+          loadAll();
+        } catch (err) {
+          setMsg({ text: (err as Error).message, kind: "err" });
+        }
+      },
+      () => setMsg({ text: "Please allow location permission to share live GPS.", kind: "err" }),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
+  async function proposeQuote(bookingId: string) {
+    const price = Number(quotePriceByBooking[bookingId]);
+    if (!Number.isFinite(price) || price < 0) return;
+    try {
+      await api().post(`/bookings/${bookingId}/quote`, {
+        price,
+        note: quoteNoteByBooking[bookingId]?.trim(),
+      });
+      setMsg({ text: `Estimate ₹${price} sent to customer for approval.`, kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function openChat(bookingId: string) {
+    if (chatId === bookingId) {
+      setChatId(null);
+      return;
+    }
+    setChatId(bookingId);
+    const res = await api().get<{ messages: typeof chatMsgs }>(`/bookings/${bookingId}/messages`);
+    setChatMsgs(res.messages ?? []);
+  }
+
+  async function sendChat(bookingId: string, overrideText?: string) {
+    const body = (overrideText ?? chatText).trim();
+    if (!body) return;
+    await api().post(`/bookings/${bookingId}/messages`, { body });
+    if (!overrideText) setChatText("");
+    const res = await api().get<{ messages: typeof chatMsgs }>(`/bookings/${bookingId}/messages`);
+    setChatMsgs(res.messages ?? []);
   }
 
   async function toggleAvailability(nextVal: boolean) {
@@ -255,6 +501,94 @@ export default function ProviderDashboardPage() {
     }
   }
 
+  async function addCatalogService(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addSvcId) return;
+    setMsg(null);
+    try {
+      await api().post("/providers/me/services", {
+        serviceId: addSvcId,
+        price: Math.max(0, Math.round(Number(addSvcPrice) || 0)),
+      });
+      setAddSvcId("");
+      setMsg({ text: "Service added to your profile!", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function toggleServiceActive(serviceId: string, price: number, nextActive: boolean) {
+    setMsg(null);
+    try {
+      await api().put("/providers/me/pricing", {
+        items: [{ serviceId, price, active: nextActive }],
+      });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function createCustomService(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customSvcName.trim()) return;
+    if (!customCatId && !customNewCat.trim()) {
+      setMsg({ text: "Select a category or enter a new category name.", kind: "err" });
+      return;
+    }
+    setCreatingCustom(true);
+    setMsg(null);
+    try {
+      const res = await api().post<{ service: { name: string } }>("/catalog/custom-service", {
+        ...(customCatId && customCatId !== "__NEW__" ? { categoryId: customCatId } : {}),
+        ...(customCatId === "__NEW__" || !customCatId
+          ? { newCategoryName: customNewCat.trim(), newCategoryIcon: customNewIcon.trim() || "✨" }
+          : {}),
+        name: customSvcName.trim(),
+        basePrice: Math.max(0, Math.round(Number(customSvcPrice) || 0)),
+        unit: customSvcUnit.trim() || "visit",
+        description: customSvcDesc.trim() || undefined,
+      });
+      setCustomSvcName("");
+      setCustomSvcDesc("");
+      setCustomNewCat("");
+      setMsg({ text: `Custom service "${res.service.name}" created & listed on your profile!`, kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    } finally {
+      setCreatingCustom(false);
+    }
+  }
+
+  async function saveCoverage(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    const list = coverageInput.split(/[,\s]+/).map((s) => s.trim()).filter((s) => /^\d{6}$/.test(s));
+    try {
+      const res = await api().put<{ coveredPincodes: string[] }>("/providers/me/coverage", { coveredPincodes: list });
+      setCoverageInput(res.coveredPincodes.join(", "));
+      setMsg({ text: `✓ Service coverage updated (${res.coveredPincodes.length} pincodes).`, kind: "ok" });
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function replyReview(bookingId: string) {
+    const reply = (replyDraft[bookingId] ?? "").trim();
+    if (reply.length < 2) return;
+    setMsg(null);
+    try {
+      await api().post(`/bookings/${bookingId}/review/reply`, { reply });
+      setReplyDraft((m) => ({ ...m, [bookingId]: "" }));
+      setMsg({ text: "✓ Reply posted!", kind: "ok" });
+      void loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
 
   if (loading) return <div className="card">Loading Provider Hub…</div>;
 
@@ -280,15 +614,27 @@ export default function ProviderDashboardPage() {
     <div style={{ display: "grid", gap: 22 }}>
       <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <span className={`pill ${profile.verificationStatus === "APPROVED" ? "pill-green" : "pill-yellow"}`}>
-            KYC: {profile.verificationStatus}
-          </span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <span className={`pill ${profile.verificationStatus === "APPROVED" ? "pill-green" : "pill-yellow"}`}>
+              KYC: {profile.verificationStatus}
+            </span>
+            <span className="pill pill-green" title="Real-time SSE updates connected">
+              🟢 Live
+            </span>
+          </div>
           <h1 style={{ margin: "8px 0 4px", fontSize: 24 }}>{profile.displayName}</h1>
           <p style={{ margin: 0, color: "#64748b", fontSize: 14 }}>
             {profile.district?.name ?? "District"} · Manage availability, leaves, jobs, and pricing
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`btn ${profile.isEmergencyReady ? "" : "btn-outline"}`}
+            onClick={() => toggleEmergency(!profile.isEmergencyReady)}
+          >
+            {profile.isEmergencyReady ? "🚨 24×7 Urgent: ON" : "🚨 Enable 24×7 Urgent"}
+          </button>
           <button
             type="button"
             className={`btn ${profile.isAvailable === false ? "" : "btn-outline"}`}
@@ -303,14 +649,18 @@ export default function ProviderDashboardPage() {
       {/* Earnings & Stats */}
       <div className="grid-3">
         <div className="card">
-          <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>TOTAL EARNINGS</div>
-          <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4 }}>₹{totalEarnings.toLocaleString("en-IN")}</div>
-          <div style={{ fontSize: 12.5, color: "#64748b" }}>Cash: ₹{cashEarnings} · Online: ₹{totalEarnings - cashEarnings}</div>
+          <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>NET PAYOUT (95%)</div>
+          <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4 }}>
+            ₹{Math.round(totalEarnings * 0.95).toLocaleString("en-IN")}
+          </div>
+          <div style={{ fontSize: 12.5, color: "#64748b" }}>
+            Gross: ₹{totalEarnings} · Fee (5%): ₹{Math.round(totalEarnings * 0.05)}
+          </div>
         </div>
         <div className="card">
           <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>COMPLETED JOBS</div>
           <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4 }}>{completed.length}</div>
-          <div style={{ fontSize: 12.5, color: "#64748b" }}>{bookings.length} total bookings</div>
+          <div style={{ fontSize: 12.5, color: "#64748b" }}>{bookingsTotal || bookings.length} total bookings</div>
         </div>
         <div className="card">
           <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>AVERAGE RATING</div>
@@ -370,7 +720,9 @@ export default function ProviderDashboardPage() {
 
       {/* Incoming Jobs */}
       <section className="card">
-        <h2 style={{ margin: "0 0 14px", fontSize: 18 }}>Incoming & Active Jobs ({bookings.length})</h2>
+        <h2 style={{ margin: "0 0 14px", fontSize: 18 }}>
+          Incoming & Active Jobs ({bookingsTotal || bookings.length})
+        </h2>
         {bookings.length === 0 ? (
           <p style={{ color: "#64748b", margin: 0 }}>No bookings assigned yet.</p>
         ) : (
@@ -378,7 +730,18 @@ export default function ProviderDashboardPage() {
             {bookings.map((b) => (
               <div key={b.id} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <strong>{b.service?.name} · ₹{b.priceFinal ?? b.priceQuoted}</strong>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <strong>{b.service?.name} · ₹{b.priceFinal ?? b.priceQuoted}</strong>
+                    {b.isUrgent && <span className="pill pill-red" style={{ fontSize: 11 }}>🚨 Urgent</span>}
+                    {b.recipientName && (
+                      <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                        👪 For: {b.recipientName}{b.recipientPhone ? ` (${b.recipientPhone})` : ""}
+                      </span>
+                    )}
+                    {b.warrantyClaimedAt && (
+                      <span className="pill pill-amber" style={{ fontSize: 11 }}>🛡️ Warranty Re-visit</span>
+                    )}
+                  </div>
                   <span className="pill pill-blue">{b.status} · {b.paymentMode} ({b.paymentStatus})</span>
                 </div>
                 <p style={{ margin: "6px 0", fontSize: 13.5, color: "#475569" }}>
@@ -387,8 +750,42 @@ export default function ProviderDashboardPage() {
                 <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#64748b" }}>
                   Address: {b.addressText}
                 </p>
+                <ServiceDetailsBadges details={b.serviceDetails} />
+                {b.warrantyIssue && (
+                  <div className="alert" style={{ marginBottom: 10 }}>🛡️ Warranty Issue: {b.warrantyIssue}</div>
+                )}
+                {(b.issuePhotoUrls ?? []).length > 0 && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                    {(b.issuePhotoUrls ?? []).map((u, idx) => (
+                      <a key={idx} href={`${API_FILES}${u}`} target="_blank" rel="noopener noreferrer">
+                        <img src={`${API_FILES}${u}`} alt="Issue" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8 }} />
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => openChat(b.id)}>
+                    💬 Chat / Ping
+                  </button>
+                  {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => shareLiveLocation(b.id)}>
+                      🛰️ Share Live Location
+                    </button>
+                  )}
+                  {(profile.staff ?? []).length > 0 && (
+                    <select
+                      className="select"
+                      style={{ width: 170 }}
+                      value={b.assignedStaffName ?? ""}
+                      onChange={(e) => assignStaff(b.id, e.target.value)}
+                    >
+                      <option value="">Assign Technician…</option>
+                      {(profile.staff ?? []).map((st) => (
+                        <option key={st.id} value={st.name}>{st.name}</option>
+                      ))}
+                    </select>
+                  )}
                   {b.status === "REQUESTED" && (
                     <>
                       <button type="button" className="btn btn-sm" onClick={() => updateBooking(b.id, "CONFIRMED")}>Accept Booking</button>
@@ -428,33 +825,232 @@ export default function ProviderDashboardPage() {
                     </>
                   )}
                 </div>
+
+                {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                    <input
+                      className="input"
+                      type="number"
+                      style={{ maxWidth: 140 }}
+                      placeholder="Estimate ₹"
+                      value={quotePriceByBooking[b.id] ?? ""}
+                      onChange={(e) => setQuotePriceByBooking({ ...quotePriceByBooking, [b.id]: e.target.value })}
+                    />
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 160 }}
+                      placeholder="Spare parts / work note"
+                      value={quoteNoteByBooking[b.id] ?? ""}
+                      onChange={(e) => setQuoteNoteByBooking({ ...quoteNoteByBooking, [b.id]: e.target.value })}
+                    />
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => proposeQuote(b.id)}>
+                      Send Estimate ({b.quoteApprovalStatus ?? "NONE"})
+                    </button>
+                  </div>
+                )}
+
+                {chatId === b.id && (
+                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", display: "grid", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => sendChat(b.id, "On my way (15 mins)")}>
+                        🚗 On my way
+                      </button>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => sendChat(b.id, "Reached your gate")}>
+                        📍 Reached gate
+                      </button>
+                    </div>
+                    <div style={{ maxHeight: 140, overflowY: "auto", display: "grid", gap: 6 }}>
+                      {chatMsgs.map((m) => (
+                        <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole === "PROVIDER" ? "#eff6ff" : "#f1f5f9", fontSize: 13 }}>
+                          <strong>{m.senderRole === "PROVIDER" ? "You" : "Customer"}:</strong> {m.body}
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input className="input" placeholder="Message customer…" value={chatText} onChange={(e) => setChatText(e.target.value)} />
+                      <button type="button" className="btn btn-sm" onClick={() => sendChat(b.id)}>Send</button>
+                    </div>
+                  </div>
+                )}
               </div>
+            ))}
+            {(bookingsHasMore || loadingMore) && (
+              <div ref={jobsSentinelRef} style={{ textAlign: "center", padding: "12px 0", color: "#64748b", fontSize: 13 }}>
+                {loadingMore ? "Loading more jobs…" : ""}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Agency / Team Staff */}
+      <section className="card">
+        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>Agency &amp; Team Technicians ({profile.staff?.length ?? 0})</h2>
+        <form onSubmit={addStaff} style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+          <input className="input" style={{ flex: 1, minWidth: 160 }} required placeholder="Technician name" value={staffName} onChange={(e) => setStaffName(e.target.value)} />
+          <input className="input" style={{ width: 150 }} placeholder="Phone (optional)" value={staffPhone} onChange={(e) => setStaffPhone(e.target.value)} />
+          <input className="input" style={{ width: 160 }} placeholder="Role (e.g. AC Tech)" value={staffRole} onChange={(e) => setStaffRole(e.target.value)} />
+          <button type="submit" className="btn btn-sm">+ Add Staff</button>
+        </form>
+        {(profile.staff ?? []).length > 0 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {(profile.staff ?? []).map((st) => (
+              <span key={st.id} className="pill pill-blue" style={{ gap: 8 }}>
+                👤 {st.name}{st.roleTitle ? ` (${st.roleTitle})` : ""}
+                <button
+                  type="button"
+                  onClick={() => removeStaff(st.id)}
+                  style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 800 }}
+                >
+                  ×
+                </button>
+              </span>
             ))}
           </div>
         )}
       </section>
 
-      {/* Pricing */}
-      <section className="card">
-        <h2 style={{ margin: "0 0 14px", fontSize: 18 }}>My Service Pricing</h2>
-        <form onSubmit={savePricing} style={{ display: "grid", gap: 12, maxWidth: 520 }}>
+      {/* Pricing & Custom Service Creator */}
+      <section className="card" style={{ display: "grid", gap: 18 }}>
+        <div>
+          <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>My Services, Pricing &amp; Custom Service Creator</h2>
+          <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+            Update your rates, add catalog services, or create your own service if it isn&apos;t listed yet.
+          </p>
+        </div>
+
+        <form onSubmit={savePricing} style={{ display: "grid", gap: 10, maxWidth: 640 }}>
           {profile.services.map((s) => (
-            <div key={s.serviceId} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <span style={{ fontWeight: 600 }}>{s.service.name}</span>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div key={s.serviceId} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)" }}>
+              <div>
+                <span style={{ fontWeight: 600 }}>{s.service.name}</span>
+                {s.service.isCustom && (
+                  <span className="pill pill-blue" style={{ marginLeft: 6, fontSize: 10.5 }}>✨ Custom</span>
+                )}
+                {s.service.category?.name && (
+                  <div style={{ fontSize: 11.5, color: "#64748b" }}>{s.service.category.name}</div>
+                )}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>₹</span>
                 <input
                   className="input"
                   type="number"
                   min={0}
-                  style={{ width: 120 }}
+                  style={{ width: 110 }}
                   value={prices[s.serviceId] ?? String(s.price)}
                   onChange={(e) => setPrices({ ...prices, [s.serviceId]: e.target.value })}
                 />
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => toggleServiceActive(s.serviceId, Number(prices[s.serviceId] ?? s.price), !s.active)}
+                >
+                  {s.active ? "Pause" : "Resume"}
+                </button>
               </div>
             </div>
           ))}
           <button type="submit" className="btn" style={{ width: "fit-content" }}>Save Pricing</button>
+        </form>
+
+        {/* Add existing catalog service */}
+        <form onSubmit={addCatalogService} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", paddingTop: 14, borderTop: "1px solid var(--border)" }}>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <label className="field-label">Add Another Listed Service</label>
+            <select
+              className="select"
+              value={addSvcId}
+              onChange={(e) => {
+                const sid = e.target.value;
+                setAddSvcId(sid);
+                const found = catalogCats.flatMap((c) => c.services).find((x) => x.id === sid);
+                if (found) setAddSvcPrice(String(found.basePrice));
+              }}
+            >
+              <option value="">Choose service from catalog…</option>
+              {catalogCats.map((cat) => (
+                <optgroup key={cat.id} label={`${cat.icon ?? ""} ${cat.name}`}>
+                  {cat.services.map((sv) => (
+                    <option key={sv.id} value={sv.id}>{sv.name} (Std ₹{sv.basePrice})</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          <div style={{ width: 120 }}>
+            <label className="field-label">Your Price ₹</label>
+            <input className="input" type="number" min={0} value={addSvcPrice} onChange={(e) => setAddSvcPrice(e.target.value)} />
+          </div>
+          <button type="submit" className="btn btn-outline btn-sm" disabled={!addSvcId}>+ Add Service</button>
+        </form>
+
+        {/* Create own custom service */}
+        <form onSubmit={createCustomService} style={{ display: "grid", gap: 10, padding: 14, borderRadius: 12, background: "#f8fafc", border: "1px solid var(--border)" }}>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>✨ Create Your Own Service (If Not Listed)</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+            <select className="select" value={customCatId} onChange={(e) => setCustomCatId(e.target.value)}>
+              <option value="">Select category…</option>
+              {catalogCats.map((c) => (
+                <option key={c.id} value={c.id}>{c.icon ?? ""} {c.name}</option>
+              ))}
+              <option value="__NEW__">+ Create New Category</option>
+            </select>
+            {(customCatId === "__NEW__" || !customCatId) && (
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="input"
+                  placeholder="New category name"
+                  value={customNewCat}
+                  onChange={(e) => setCustomNewCat(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ width: 64 }}
+                  value={customNewIcon}
+                  onChange={(e) => setCustomNewIcon(e.target.value)}
+                  title="Category icon"
+                />
+              </div>
+            )}
+            <input
+              className="input"
+              placeholder="Custom service name *"
+              value={customSvcName}
+              onChange={(e) => setCustomSvcName(e.target.value)}
+              required
+            />
+            <input
+              className="input"
+              type="number"
+              min={0}
+              placeholder="Price ₹"
+              value={customSvcPrice}
+              onChange={(e) => setCustomSvcPrice(e.target.value)}
+              required
+            />
+            <select className="select" value={customSvcUnit} onChange={(e) => setCustomSvcUnit(e.target.value)}>
+              <option value="visit">per visit</option>
+              <option value="hour">per hour</option>
+              <option value="session">per session</option>
+              <option value="day">per day</option>
+              <option value="month">per month</option>
+              <option value="trip">per trip</option>
+              <option value="item">per item</option>
+            </select>
+          </div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 200 }}
+              placeholder="Short description (optional)"
+              value={customSvcDesc}
+              onChange={(e) => setCustomSvcDesc(e.target.value)}
+            />
+            <button type="submit" className="btn btn-sm" disabled={creatingCustom}>
+              {creatingCustom ? "Creating…" : "+ Create & List Service"}
+            </button>
+          </div>
         </form>
       </section>
 
@@ -589,6 +1185,106 @@ export default function ProviderDashboardPage() {
           </div>
         )}
       </section>
+
+      {profile.verificationStatus === "APPROVED" && (
+        <FlyerStudio
+          providerId={profile.id}
+          displayName={profile.displayName}
+          districtName={profile.district?.name ?? "Bareilly"}
+          skillCardNumber={profile.skillCardNumber}
+          initialSubServices={profile.subServices}
+        />
+      )}
+
+      {/* Active Subscribers & Delivery Roster */}
+      <section className="card" style={{ display: "grid", gap: 10 }}>
+        <h2 style={{ margin: 0, fontSize: 18 }}>
+          🔁 Active Subscribers &amp; Daily Roster ({providerSubs.filter((s) => s.status === "ACTIVE").length} Active)
+        </h2>
+        {providerSubs.length === 0 ? (
+          <p style={{ margin: 0, color: "#64748b", fontSize: 13.5 }}>No subscribers yet. Publish a recurring plan above!</p>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {providerSubs.map((sub) => (
+              <div key={sub.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
+                <div>
+                  <strong>{sub.consumer?.name || sub.consumer?.phone || "Customer"}</strong> — {sub.plan.title} ({sub.plan.cadence})
+                  <div style={{ fontSize: 12.5, color: "#64748b" }}>📍 {sub.addressText}</div>
+                </div>
+                <span className={`pill ${sub.status === "ACTIVE" ? "pill-green" : sub.status === "PAUSED" ? "pill-amber" : "pill-red"}`}>
+                  {sub.status}{sub.pausedUntil ? ` until ${new Date(sub.pausedUntil).toLocaleDateString()}` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Analytics & Pincode Coverage */}
+      <section className="card" style={{ display: "grid", gap: 14 }}>
+        <h2 style={{ margin: 0, fontSize: 18 }}>📈 Profile Analytics &amp; Pincode Coverage</h2>
+        {analytics && (
+          <div className="grid-3">
+            <div style={{ padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 700 }}>SKILL CARD VIEWS</div>
+              <div style={{ fontSize: 22, fontWeight: 800 }}>{analytics.cardViews}</div>
+            </div>
+            <div style={{ padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 700 }}>CARD SHARES</div>
+              <div style={{ fontSize: 22, fontWeight: 800 }}>{analytics.cardShares}</div>
+            </div>
+            <div style={{ padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 700 }}>CONVERSION RATE</div>
+              <div style={{ fontSize: 22, fontWeight: 800 }}>{analytics.conversionRatePct}%</div>
+            </div>
+          </div>
+        )}
+        <form onSubmit={saveCoverage} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <label className="field-label">Covered Pincodes (comma-separated 6-digit codes)</label>
+            <input
+              className="input"
+              placeholder="e.g. 243001, 243005, 243122"
+              value={coverageInput}
+              onChange={(e) => setCoverageInput(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="btn btn-outline btn-sm">Save Coverage</button>
+        </form>
+      </section>
+
+      {/* Customer Reviews & Reply */}
+      {provReviews.length > 0 && (
+        <section className="card" style={{ display: "grid", gap: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>⭐ Customer Reviews &amp; Replies ({provReviews.length})</h2>
+          {provReviews.map((rv) => (
+            <div key={rv.id} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)", display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong>{rv.consumer?.name || rv.consumer?.phone || "Customer"} · {rv.booking?.service?.name}</strong>
+                <span className="pill pill-amber">★ {rv.rating}</span>
+              </div>
+              {rv.comment && <p style={{ margin: 0, fontSize: 13.5, color: "#334155" }}>{rv.comment}</p>}
+              {rv.providerReply ? (
+                <div style={{ fontSize: 12.5, background: "#f0fdf4", padding: "6px 10px", borderRadius: 8, color: "#15803d" }}>
+                  <strong>Your Reply:</strong> {rv.providerReply}
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    className="input"
+                    placeholder="Write a polite reply..."
+                    value={replyDraft[rv.bookingId] ?? ""}
+                    onChange={(e) => setReplyDraft({ ...replyDraft, [rv.bookingId]: e.target.value })}
+                  />
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => replyReview(rv.bookingId)}>
+                    Reply
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
