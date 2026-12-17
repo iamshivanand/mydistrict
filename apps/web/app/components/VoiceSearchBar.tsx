@@ -6,7 +6,7 @@ export function VoiceSearchBar({
   value,
   onChange,
   onSubmit,
-  placeholder = "Search or speak (e.g. plumber, AC, tiffin)...",
+  placeholder = "Search or speak (e.g. AC, plumber, safai)...",
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -72,7 +72,7 @@ export function VoiceSearchBar({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={listening ? "Listening… speak now" : placeholder}
-          style={{ flex: 1 }}
+          style={{ flex: 1, border: "none", background: "transparent", boxShadow: "none" }}
         />
         <button
           type="button"
@@ -80,12 +80,16 @@ export function VoiceSearchBar({
           onClick={startVoice}
           title="Search with Voice (Hindi / English)"
           aria-label="Search with Voice"
-          style={listening ? { background: "#dc2626", color: "#fff" } : undefined}
+          style={
+            listening
+              ? { background: "#dc2626", color: "#fff", borderRadius: 999 }
+              : { borderRadius: 999, borderColor: "var(--primary)", color: "var(--primary-dark)" }
+          }
         >
-          {listening ? "🎙️ Listening…" : "🎤 Speak"}
+          {listening ? "🎙️ Listening…" : "🎙️ Speak"}
         </button>
       </div>
-      {voiceErr && <span style={{ fontSize: 11.5, color: "#dc2626" }}>{voiceErr}</span>}
+      {voiceErr && <span style={{ fontSize: 11.5, color: "#dc2626", paddingLeft: 10 }}>{voiceErr}</span>}
     </div>
   );
 }

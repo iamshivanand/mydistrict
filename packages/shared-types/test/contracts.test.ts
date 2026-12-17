@@ -563,5 +563,20 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
     assert.deepEqual(Object.keys(shared.UI_STRINGS.en).sort(), Object.keys(shared.UI_STRINGS.hi).sort());
     assert.ok(shared.UI_STRINGS.en.quickReplies.length >= 3);
     assert.ok(shared.UI_STRINGS.hi.quickReplies.length >= 3);
+
+    // Popular services & Voice Hinglish/Hindi intent resolver
+    assert.equal(shared.POPULAR_SERVICES.length, 6);
+    const nalIntent = shared.resolveVoiceIntent("नल टपक रहा है तुरंत भेजो");
+    assert.equal(nalIntent.categorySlug, "plumbing-water");
+    assert.equal(nalIntent.urgent, true);
+    const acIntent = shared.resolveVoiceIntent("AC service chahiye");
+    assert.equal(acIntent.categorySlug, "ac-service-repair");
+    assert.equal(acIntent.urgent, false);
+    const bijliIntent = shared.resolveVoiceIntent("urgent electrician bhejo");
+    assert.equal(bijliIntent.categorySlug, "electrician-wiring");
+    assert.equal(bijliIntent.urgent, true);
+    const fallbackIntent = shared.resolveVoiceIntent("custom gazebo");
+    assert.equal(fallbackIntent.categorySlug, undefined);
+    assert.equal(fallbackIntent.searchQuery, "custom gazebo");
   });
 });

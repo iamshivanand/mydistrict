@@ -17,8 +17,9 @@ import { CommunityScreen } from "./src/screens/CommunityScreen";
 import { EventsScreen } from "./src/screens/EventsScreen";
 import { JobsScreen } from "./src/screens/JobsScreen";
 import { SubscriptionsScreen } from "./src/screens/SubscriptionsScreen";
+import { VoiceCommandSheet } from "./src/components/VoiceCommandSheet";
 
-type Tab = "browse" | "events" | "community" | "bookings" | "provider" | "jobs" | "subscriptions" | "account";
+type Tab = "browse" | "city" | "bookings" | "provider" | "jobs" | "subscriptions" | "account";
 type LaunchPhase = "splash" | "onboarding" | "auth" | "main";
 
 export default function App() {
@@ -37,6 +38,9 @@ function AppInner() {
   const [showBecomeProvider, setShowBecomeProvider] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
   const [isProvider, setIsProvider] = useState(false);
+  const [citySubTab, setCitySubTab] = useState<"events" | "community">("events");
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceFilter, setVoiceFilter] = useState<{ query?: string; categorySlug?: string; urgent?: boolean; nonce: number } | undefined>(undefined);
 
   async function refreshRole(hasToken: boolean) {
     if (!hasToken) {
@@ -78,14 +82,16 @@ function AppInner() {
     setTab(next);
   }
 
-  const tabs = [
+  const secondTab = loggedIn && isProvider
+    ? { key: "provider" as const, label: t.jobs, icon: "🛠️" }
+    : { key: "bookings" as const, label: t.bookings, icon: "📋" };
+
+  const leftTabs = [
     { key: "browse" as const, label: t.explore, icon: "🔍" },
-    { key: "events" as const, label: t.events, icon: "🎟️" },
-    { key: "community" as const, label: t.community, icon: "📢" },
-    ...(loggedIn ? [{ key: "bookings" as const, label: t.bookings, icon: "📋" }] : []),
-    ...(loggedIn && isProvider
-      ? [{ key: "provider" as const, label: t.jobs, icon: "🛠️" }]
-      : []),
+    secondTab,
+  ];
+  const rightTabs = [
+    { key: "city" as const, label: lang === "hi" ? "शहर" : "City", icon: "📢" },
     { key: "account" as const, label: loggedIn ? t.account : t.signIn, icon: "👤" },
   ];
 
@@ -214,15 +220,42 @@ function AppInner() {
               ) : null}
 
               {tab === "browse" && !selectedProvider ? (
-                <BrowseScreen onSelectProvider={(p) => setSelectedProvider(p)} />
+                <BrowseScreen
+                  onSelectProvider={(p) => setSelectedProvider(p)}
+                  externalFilter={voiceFilter}
+                  onOpenVoice={() => setVoiceOpen(true)}
+                  onOpenJobs={() => switchTab("jobs")}
+                />
               ) : null}
 
-              {tab === "events" ? (
-                <EventsScreen onRequireLogin={() => switchTab("account")} />
-              ) : null}
-
-              {tab === "community" ? (
-                <CommunityScreen onRequireLogin={() => switchTab("account")} />
+              {tab === "city" ? (
+                <View style={{ flex: 1 }}>
+                  <View style={styles.citySegmentRow}>
+                    <TouchableOpacity
+                      style={[styles.citySegmentBtn, citySubTab === "events" && styles.citySegmentBtnActive]}
+                      onPress={() => setCitySubTab("events")}
+                    >
+                      <Text style={[styles.citySegmentText, citySubTab === "events" && styles.citySegmentTextActive]}>
+                        🎟️ {t.events}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.citySegmentBtn, citySubTab === "community" && styles.citySegmentBtnActive]}
+                      onPress={() => setCitySubTab("community")}
+                    >
+                      <Text style={[styles.citySegmentText, citySubTab === "community" && styles.citySegmentTextActive]}>
+                        📢 {t.community}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    {citySubTab === "events" ? (
+                      <EventsScreen onRequireLogin={() => switchTab("account")} />
+                    ) : (
+                      <CommunityScreen onRequireLogin={() => switchTab("account")} />
+                    )}
+                  </View>
+                </View>
               ) : null}
 
               {tab === "bookings" ? (
@@ -260,8 +293,22 @@ function AppInner() {
           )}
         </View>
 
+        <VoiceCommandSheet
+          visible={voiceOpen}
+          onClose={() => setVoiceOpen(false)}
+          onApplyFilter={(f) => {
+            setVoiceFilter({ ...f, nonce: Date.now() });
+            switchTab("browse");
+          }}
+          onSelectProvider={(p) => {
+            setTab("browse");
+            setShowBecomeProvider(false);
+            setSelectedProvider(p);
+          }}
+        />
+
         <View style={styles.tabBar}>
-          {tabs.map((item) => {
+          {leftTabs.map((item) => {
             const active = tab === item.key && !showBecomeProvider;
             return (
               <TouchableOpacity
@@ -270,7 +317,35 @@ function AppInner() {
                 onPress={() => switchTab(item.key)}
               >
                 <Text style={styles.tabIcon}>{item.icon}</Text>
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+
+          <TouchableOpacity
+            style={styles.centerMicSlot}
+            onPress={() => setVoiceOpen(true)}
+            activeOpacity={0.85}
+            accessibilityLabel="Speak to find a service"
+          >
+            <View style={styles.centerMicBtn}>
+              <Text style={{ fontSize: 22 }}>🎙️</Text>
+            </View>
+            <Text style={styles.centerMicLabel}>{lang === "hi" ? "बोलें" : "Speak"}</Text>
+          </TouchableOpacity>
+
+          {rightTabs.map((item) => {
+            const active = tab === item.key && !showBecomeProvider;
+            return (
+              <TouchableOpacity
+                key={item.key}
+                style={[styles.tabItem, active && styles.tabItemActive]}
+                onPress={() => switchTab(item.key)}
+              >
+                <Text style={styles.tabIcon}>{item.icon}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
                   {item.label}
                 </Text>
               </TouchableOpacity>
@@ -327,6 +402,53 @@ const styles = StyleSheet.create({
   tabItem: { flex: 1, paddingVertical: 8, alignItems: "center", gap: 2 },
   tabItemActive: { borderTopWidth: 2, borderTopColor: COLORS.primary },
   tabIcon: { fontSize: 16 },
-  tabText: { fontSize: 12, fontWeight: "600", color: COLORS.muted },
+  tabText: { fontSize: 11.5, fontWeight: "600", color: COLORS.muted },
   tabTextActive: { color: COLORS.primary, fontWeight: "700" },
+  centerMicSlot: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "flex-end",
+    paddingBottom: 4,
+  },
+  centerMicBtn: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: -12,
+    borderWidth: 3,
+    borderColor: COLORS.surface,
+    shadowColor: COLORS.primary,
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  centerMicLabel: { fontSize: 10.5, fontWeight: "800", color: COLORS.primary, marginTop: 2 },
+  citySegmentRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  citySegmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: "center",
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  citySegmentBtnActive: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primary,
+  },
+  citySegmentText: { fontSize: 13, fontWeight: "700", color: COLORS.muted },
+  citySegmentTextActive: { color: COLORS.primary },
 });

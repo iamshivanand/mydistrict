@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   Modal,
   Image,
+  ScrollView,
   StyleSheet,
 } from "react-native";
 import { api, API_FILES, District, getTokenSync, ProviderSummary } from "../api";
-import { SUPER_CATEGORIES, resolveSuperCategoryId } from "@mydistrict/shared-types";
+import { POPULAR_SERVICES, SUPER_CATEGORIES, resolveSuperCategoryId } from "@mydistrict/shared-types";
+import { SERVICE_IMAGES } from "../assetsMap";
 import { useLang } from "../i18n";
 import { SkeletonList } from "../components/SkeletonCard";
 import {
@@ -27,6 +29,9 @@ import { COLORS, TONES } from "../theme";
 
 interface Props {
   onSelectProvider: (provider: ProviderSummary) => void;
+  externalFilter?: { query?: string; categorySlug?: string; urgent?: boolean; nonce: number };
+  onOpenVoice?: () => void;
+  onOpenJobs?: () => void;
 }
 
 interface CategoryChip {
@@ -41,8 +46,8 @@ interface PaginationMeta {
   hasMore: boolean;
 }
 
-export function BrowseScreen({ onSelectProvider }: Props) {
-  const { t } = useLang();
+export function BrowseScreen({ onSelectProvider, externalFilter, onOpenVoice, onOpenJobs }: Props) {
+  const { lang, t } = useLang();
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [districts, setDistricts] = useState<(District & { slug?: string })[]>([]);
   const [categories, setCategories] = useState<CategoryChip[]>([]);
@@ -67,6 +72,7 @@ export function BrowseScreen({ onSelectProvider }: Props) {
   const [locModalOpen, setLocModalOpen] = useState(false);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [subcatModalSuperId, setSubcatModalSuperId] = useState<string>("");
 
   const activeDistrictName =
     districts.find((d) => d.id === districtId)?.name ?? (districtId ? "District" : t.allDistricts);
@@ -227,6 +233,25 @@ export function BrowseScreen({ onSelectProvider }: Props) {
     loadProviders();
   }, [readyDistrict, districtId, categoryId, urgentOnly, sortBy]);
 
+  useEffect(() => {
+    if (!externalFilter) return;
+    if (externalFilter.urgent !== undefined) setUrgentOnly(Boolean(externalFilter.urgent));
+    if (externalFilter.categorySlug) {
+      const found = categories.find((c) => c.slug === externalFilter.categorySlug);
+      if (found) {
+        setCategoryId(found.id);
+        setSuperCatId(resolveSuperCategoryId(found.slug, found.name));
+        setQuery("");
+        return;
+      }
+    }
+    if (externalFilter.query !== undefined) {
+      setCategoryId("");
+      setSuperCatId("");
+      setQuery(externalFilter.query);
+    }
+  }, [externalFilter, categories]);
+
   async function toggleFavorite(providerId: string) {
     if (!getTokenSync()) return;
     const prev = Boolean(favoriteIds[providerId]);
@@ -240,115 +265,120 @@ export function BrowseScreen({ onSelectProvider }: Props) {
 
   const headerContent = (
     <View>
-      <View style={styles.heroCard}>
-        <TouchableOpacity
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            backgroundColor: "#ffffff",
-            borderWidth: 1,
-            borderColor: COLORS.primaryBorder,
-            borderRadius: 12,
-            paddingHorizontal: 12,
-            paddingVertical: 9,
-            marginBottom: 12,
-          }}
-          onPress={() => setLocationSheetOpen(true)}
-        >
+      {/* Slim Top Location + Filter Bar */}
+      <View style={styles.slimTopRow}>
+        <TouchableOpacity style={styles.slimLocPill} onPress={() => setLocationSheetOpen(true)}>
           <Text style={{ color: COLORS.ink, fontSize: 12.5, fontWeight: "700", flex: 1 }} numberOfLines={1}>
-            📍 {activeDistrictName}{userLocation ? ` · ${userLocation.addressText}` : " · GPS Pin"}
+            📍 {activeDistrictName}{userLocation ? ` · ${userLocation.addressText}` : ""}
           </Text>
-          <Text style={{ color: COLORS.primary, fontSize: 12, fontWeight: "800", marginLeft: 8 }}>Change</Text>
+          <Text style={{ color: COLORS.primary, fontSize: 11.5, fontWeight: "800", marginLeft: 6 }}>Change</Text>
         </TouchableOpacity>
-        <Text style={styles.heroTitle}>{t.findPros}</Text>
-        <Text style={styles.heroSub}>{t.heroSub}</Text>
-        <View style={styles.searchRow}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder={t.searchPlaceholder}
-            placeholderTextColor="#94a3b8"
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={loadProviders}
-            returnKeyType="search"
-          />
-          <TouchableOpacity style={styles.searchBtn} onPress={loadProviders}>
-            <Text style={styles.searchBtnText}>{t.go}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* 2x3 Visual Super-Category Grid */}
-      {categories.length > 0 ? (
-        <>
-          <View style={styles.gridWrap}>
-            {SUPER_CATEGORIES.map((sc, idx) => {
-              const active = superCatId === sc.id;
-              const tone = TONES[idx % TONES.length];
-              return (
-                <TouchableOpacity
-                  key={sc.id}
-                  style={[
-                    styles.gridTile,
-                    { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border },
-                  ]}
-                  onPress={() => {
-                    const next = active ? "" : sc.id;
-                    setSuperCatId(next);
-                    setCategoryId("");
-                  }}
-                >
-                  <Text style={styles.gridIcon}>{sc.icon}</Text>
-                  <Text style={[styles.gridLabel, { color: active ? "#ffffff" : COLORS.ink }]} numberOfLines={1}>
-                    {sc.shortLabel}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {superCatId ? (
-            <FlatList
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipRow}
-              data={categories.filter((c) => resolveSuperCategoryId(c.slug, c.name) === superCatId)}
-              keyExtractor={(c) => c.id}
-              onEndReached={() => void loadMoreCategories()}
-              onEndReachedThreshold={0.4}
-              renderItem={({ item: c, index }) => {
-                const tone = TONES[index % TONES.length];
-                const active = categoryId === c.id;
-                return (
-                  <TouchableOpacity
-                    style={[
-                      styles.chip,
-                      { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border, borderWidth: 1 },
-                    ]}
-                    onPress={() => setCategoryId(active ? "" : c.id)}
-                  >
-                    <Text style={[styles.chipText, { color: active ? "#ffffff" : tone.text }]}>
-                      {c.icon ? `${c.icon} ` : ""}{c.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              }}
-            />
-          ) : null}
-        </>
-      ) : null}
-
-      {/* Single Filter & Sort Action Bar */}
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <TouchableOpacity
-          style={[styles.chip, { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: activeFilterCount > 0 ? COLORS.primarySoft : "#fff", borderColor: activeFilterCount > 0 ? COLORS.primary : COLORS.border }]}
+          style={[styles.slimFilterBtn, activeFilterCount > 0 && { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primary }]}
           onPress={() => setFilterSheetOpen(true)}
         >
-          <Text style={[styles.chipText, activeFilterCount > 0 && { color: COLORS.primary }]}>
-            ⚙️ {t.filterSort}{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          <Text style={{ fontSize: 12, fontWeight: "700", color: activeFilterCount > 0 ? COLORS.primary : COLORS.ink }}>
+            ⚙️ {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : "Filter"}
           </Text>
         </TouchableOpacity>
+      </View>
+
+      {/* Compact Search + Inline Mic */}
+      <View style={styles.searchRow}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder={t.searchPlaceholder}
+          placeholderTextColor="#94a3b8"
+          value={query}
+          onChangeText={setQuery}
+          onSubmitEditing={loadProviders}
+          returnKeyType="search"
+        />
+        {onOpenVoice ? (
+          <TouchableOpacity style={styles.inlineMicBtn} onPress={onOpenVoice} accessibilityLabel="Voice search">
+            <Text style={{ fontSize: 16 }}>🎙️</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity style={styles.searchBtn} onPress={loadProviders}>
+          <Text style={styles.searchBtnText}>{t.go}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Horizontal "Most Booked" Realistic Photo Strip */}
+      <View style={{ marginTop: 12, marginBottom: 10 }}>
+        <Text style={styles.sectionMiniTitle}>
+          {lang === "hi" ? "🔥 सबसे ज्यादा बुक होने वाली सेवाएं" : "🔥 Most Booked Nearby"}
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+          {POPULAR_SERVICES.map((item) => {
+            const matchedCat = categories.find((c) => c.slug === item.categorySlug);
+            const active = Boolean(matchedCat && categoryId === matchedCat.id);
+            return (
+              <TouchableOpacity
+                key={item.id}
+                style={[styles.popularCard, active && { borderColor: COLORS.primary, borderWidth: 2 }]}
+                onPress={() => {
+                  if (matchedCat) {
+                    setCategoryId(active ? "" : matchedCat.id);
+                    setSuperCatId(active ? "" : resolveSuperCategoryId(matchedCat.slug, matchedCat.name));
+                  } else {
+                    setQuery(item.titleEn);
+                  }
+                }}
+              >
+                <Image source={SERVICE_IMAGES[item.imageKey]} style={styles.popularImg} resizeMode="cover" />
+                <View style={{ padding: 8 }}>
+                  <Text style={styles.popularTitle} numberOfLines={1}>
+                    {lang === "hi" ? item.titleHi : item.titleEn}
+                  </Text>
+                  <Text style={styles.popularPrice}>
+                    ₹{item.startingPrice} · {item.durationLabel}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Tight 2x3 Visual Super-Category Grid (Option A opens Sub-Category Bottom Sheet) */}
+      {categories.length > 0 ? (
+        <View style={styles.gridWrap}>
+          {SUPER_CATEGORIES.map((sc, idx) => {
+            const active = superCatId === sc.id;
+            const tone = TONES[idx % TONES.length];
+            return (
+              <TouchableOpacity
+                key={sc.id}
+                style={[
+                  styles.gridTile,
+                  { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border },
+                ]}
+                onPress={() => setSubcatModalSuperId(sc.id)}
+              >
+                <Text style={styles.gridIcon}>{sc.icon}</Text>
+                <Text style={[styles.gridLabel, { color: active ? "#ffffff" : COLORS.ink }]} numberOfLines={1}>
+                  {sc.shortLabel}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {/* Compact Quick Action Strip */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+        <TouchableOpacity
+          style={[styles.chip, urgentOnly && { backgroundColor: "#fee2e2", borderColor: "#ef4444" }]}
+          onPress={() => setUrgentOnly(!urgentOnly)}
+        >
+          <Text style={[styles.chipText, urgentOnly && { color: "#991b1b" }]}>🚨 {t.urgent247}</Text>
+        </TouchableOpacity>
+        {onOpenJobs ? (
+          <TouchableOpacity style={styles.chip} onPress={onOpenJobs}>
+            <Text style={styles.chipText}>📢 Post Job</Text>
+          </TouchableOpacity>
+        ) : null}
         {(superCatId || categoryId || activeFilterCount > 0 || query.trim()) ? (
           <TouchableOpacity
             onPress={() => {
@@ -381,6 +411,62 @@ export function BrowseScreen({ onSelectProvider }: Props) {
           setLocModalOpen(false);
         }}
       />
+
+      {/* Option A: Sub-Category Bottom Sheet Modal */}
+      <Modal
+        visible={Boolean(subcatModalSuperId)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubcatModalSuperId("")}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { maxHeight: "75%" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+              <Text style={styles.sheetTitle}>
+                {SUPER_CATEGORIES.find((s) => s.id === subcatModalSuperId)?.icon}{" "}
+                {SUPER_CATEGORIES.find((s) => s.id === subcatModalSuperId)?.label}
+              </Text>
+              <TouchableOpacity onPress={() => setSubcatModalSuperId("")}>
+                <Text style={{ fontWeight: "800", color: COLORS.muted, padding: 6 }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 8 }}>
+              <TouchableOpacity
+                style={[styles.optionRow, superCatId === subcatModalSuperId && !categoryId && styles.optionRowActive]}
+                onPress={() => {
+                  setSuperCatId(subcatModalSuperId);
+                  setCategoryId("");
+                  setSubcatModalSuperId("");
+                }}
+              >
+                <Text style={{ fontWeight: "700", color: COLORS.primary }}>
+                  All {SUPER_CATEGORIES.find((s) => s.id === subcatModalSuperId)?.shortLabel} Pros
+                </Text>
+              </TouchableOpacity>
+              {categories
+                .filter((c) => resolveSuperCategoryId(c.slug, c.name) === subcatModalSuperId)
+                .map((c) => {
+                  const active = categoryId === c.id;
+                  return (
+                    <TouchableOpacity
+                      key={c.id}
+                      style={[styles.optionRow, active && styles.optionRowActive]}
+                      onPress={() => {
+                        setSuperCatId(subcatModalSuperId);
+                        setCategoryId(c.id);
+                        setSubcatModalSuperId("");
+                      }}
+                    >
+                      <Text style={{ fontWeight: "700", color: active ? COLORS.primary : COLORS.ink }}>
+                        {c.icon ? `${c.icon} ` : ""}{c.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* District & GPS Modal */}
       <Modal visible={locationSheetOpen} transparent animationType="slide" onRequestClose={() => setLocationSheetOpen(false)}>
@@ -584,7 +670,49 @@ export function BrowseScreen({ onSelectProvider }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingHorizontal: 16, paddingTop: 12 },
+  container: { flex: 1, paddingHorizontal: 16, paddingTop: 10 },
+  slimTopRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
+  slimLocPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  slimFilterBtn: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  inlineMicBtn: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  sectionMiniTitle: { fontSize: 13.5, fontWeight: "800", color: COLORS.ink },
+  popularCard: {
+    width: 146,
+    borderRadius: 14,
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: "hidden",
+    marginRight: 10,
+  },
+  popularImg: { width: "100%", height: 92, backgroundColor: "#f5efe8" },
+  popularTitle: { fontSize: 13, fontWeight: "700", color: COLORS.ink },
+  popularPrice: { fontSize: 11.5, fontWeight: "700", color: COLORS.primary, marginTop: 2 },
   heroCard: {
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
