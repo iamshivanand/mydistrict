@@ -558,5 +558,10 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
     assert.equal(totalGrouped, all49Slugs.length);
     assert.equal(shared.resolveSuperCategoryId("custom-solar-cleaning", "Solar Panel Repair"), "home-repairs");
     assert.equal(shared.resolveSuperCategoryId("unknown-cat", "Wedding Band"), "events-pro");
+
+    // Bilingual EN/HI UI strings
+    assert.deepEqual(Object.keys(shared.UI_STRINGS.en).sort(), Object.keys(shared.UI_STRINGS.hi).sort());
+    assert.ok(shared.UI_STRINGS.en.quickReplies.length >= 3);
+    assert.ok(shared.UI_STRINGS.hi.quickReplies.length >= 3);
   });
 });

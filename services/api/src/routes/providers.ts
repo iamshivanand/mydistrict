@@ -80,6 +80,29 @@ function sanitizePublicProvider<T extends { showLocation: boolean; lat: number |
   return p.showLocation ? p : { ...p, lat: null, lng: null };
 }
 
+async function enrichProviderCards<
+  T extends { userId: string; isAvailable: boolean; isEmergencyReady: boolean; showLocation: boolean; lat: number | null; lng: number | null }
+>(list: T[]) {
+  const userIds = list.map((p) => p.userId);
+  const counts = userIds.length
+    ? await prisma.booking.groupBy({
+        by: ["providerId"],
+        where: { providerId: { in: userIds }, status: "COMPLETED" },
+        _count: { _all: true },
+      })
+    : [];
+  const countMap = new Map(counts.map((c) => [c.providerId, c._count._all]));
+  return list.map((p) => ({
+    ...sanitizePublicProvider(p),
+    completedJobsCount: countMap.get(p.userId) ?? 0,
+    nextAvailableLabel: !p.isAvailable
+      ? "Bookings Paused"
+      : p.isEmergencyReady
+        ? "⚡ 24×7 Express"
+        : "⚡ Free Today",
+  }));
+}
+
 export default async function providerRoutes(app: FastifyInstance) {
   app.get("/", async (req) => {
     const query = (req.query ?? {}) as Record<string, string | undefined>;
@@ -178,7 +201,7 @@ export default async function providerRoutes(app: FastifyInstance) {
 
       const sliced = allMatched.slice(skip, skip + limit);
       return {
-        providers: sliced.map(sanitizePublicProvider),
+        providers: await enrichProviderCards(sliced),
         pagination: buildPaginationMeta(page, limit, allMatched.length),
       };
     }
@@ -194,7 +217,7 @@ export default async function providerRoutes(app: FastifyInstance) {
       prisma.providerProfile.count({ where }),
     ]);
     return {
-      providers: providers.map(sanitizePublicProvider),
+      providers: await enrichProviderCards(providers),
       pagination: buildPaginationMeta(page, limit, total),
     };
   });

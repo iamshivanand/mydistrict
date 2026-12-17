@@ -10,6 +10,7 @@ import { CompletionProofCard } from "../components/service-modules/CompletionPro
 import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { useRealtime } from "../../lib/useRealtime";
+import { useWebLang } from "../../lib/i18n";
 
 interface ProviderService {
   serviceId: string;
@@ -173,6 +174,8 @@ export default function ProviderDashboardPage() {
   const [creditBalance, setCreditBalance] = useState<number>(500);
   const [creditLedger, setCreditLedger] = useState<Array<{ id: string; amount: number; type: string; note: string; createdAt: string }>>([]);
   const [showLedger, setShowLedger] = useState(false);
+  const { ui } = useWebLang();
+  const [partnerTab, setPartnerTab] = useState<"jobs" | "wallet" | "services" | "growth">("jobs");
   const [isTechnicianUser, setIsTechnicianUser] = useState(false);
   const [techBookings, setTechBookings] = useState<ProviderBooking[]>([]);
   const [loading, setLoading] = useState(true);
@@ -696,7 +699,7 @@ export default function ProviderDashboardPage() {
                 <div style={{ paddingTop: 8, borderTop: "1px solid var(--border)", display: "grid", gap: 6 }}>
                   <div style={{ fontSize: 11.5, color: "#64748b" }}>🔒 Platform Chat Only — phone numbers are blocked.</div>
                   {chatMsgs.map((m) => (
-                    <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole !== "CONSUMER" ? "#eff6ff" : "#f1f5f9", fontSize: 13 }}>
+                    <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole !== "CONSUMER" ? "var(--primary-soft)" : "#f1f5f9", fontSize: 13 }}>
                       <strong>{m.senderRole !== "CONSUMER" ? "You" : "Customer"}:</strong> {m.body}
                     </div>
                   ))}
@@ -767,6 +770,36 @@ export default function ProviderDashboardPage() {
         </div>
       </div>
 
+      {/* 4-Tab Partner Switcher */}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "6px", background: "#fff", borderRadius: 12, border: "1px solid var(--border)" }}>
+        {([
+          ["jobs", `📋 ${ui.tabJobs} (${bookingsTotal || bookings.length})`],
+          ["wallet", `💳 Wallet & Earnings (₹${creditBalance})`],
+          ["services", `🛠️ ${ui.tabServices}`],
+          ["growth", `🪪 ${ui.tabGrowth}`],
+        ] as const).map(([key, label]) => {
+          const active = partnerTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`btn btn-sm ${active ? "" : "btn-outline"}`}
+              style={{ flex: "1 1 150px", borderColor: active ? "var(--primary)" : "var(--border)" }}
+              onClick={() => setPartnerTab(key)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {msg && (
+        <div className={`alert ${msg.kind === "err" ? "alert-err" : "alert-ok"}`}>{msg.text}</div>
+      )}
+
+      {/* TAB: WALLET & EARNINGS */}
+      {partnerTab === "wallet" && (
+      <>
       {/* Earnings & Stats */}
       <section className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, background: creditBalance < 50 ? "#fef2f2" : "#f8fafc" }}>
         <div>
@@ -826,11 +859,11 @@ export default function ProviderDashboardPage() {
           <div style={{ fontSize: 12.5, color: "#64748b" }}>{profile.isAvailable === false ? "Paused" : "Active & Visible"}</div>
         </div>
       </div>
-
-      {msg && (
-        <div className={`alert ${msg.kind === "err" ? "alert-err" : "alert-ok"}`}>{msg.text}</div>
+      </>
       )}
 
+      {partnerTab === "jobs" && (
+      <>
       {/* Availability & Leave / Time-Off */}
       <section className="card">
         <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>Working Hours & Leave / Time-Off</h2>
@@ -1046,7 +1079,7 @@ export default function ProviderDashboardPage() {
                     </div>
                     <div style={{ maxHeight: 140, overflowY: "auto", display: "grid", gap: 6 }}>
                       {chatMsgs.map((m) => (
-                        <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole === "PROVIDER" ? "#eff6ff" : "#f1f5f9", fontSize: 13 }}>
+                        <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole === "PROVIDER" ? "var(--primary-soft)" : "#f1f5f9", fontSize: 13 }}>
                           <strong>{m.senderRole === "PROVIDER" ? "You" : "Customer"}:</strong> {m.body}
                         </div>
                       ))}
@@ -1067,7 +1100,11 @@ export default function ProviderDashboardPage() {
           </div>
         )}
       </section>
+      </>
+      )}
 
+      {partnerTab === "services" && (
+      <>
       {/* Agency / Team Staff */}
       <section className="card">
         <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>Agency &amp; Team Technicians ({profile.staff?.length ?? 0})</h2>
@@ -1238,7 +1275,11 @@ export default function ProviderDashboardPage() {
           </div>
         </form>
       </section>
+      </>
+      )}
 
+      {partnerTab === "growth" && (
+      <>
       {/* Digital Skill Card & Credentials */}
       <section className="card" style={{ display: "grid", gap: 16 }}>
         <div>
@@ -1469,6 +1510,8 @@ export default function ProviderDashboardPage() {
             </div>
           ))}
         </section>
+      )}
+      </>
       )}
     </div>
   );

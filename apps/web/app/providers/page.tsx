@@ -1,7 +1,8 @@
 "use client";
 import { use, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, getStoredToken } from "../../lib/api";
+import { api, API_FILES, getStoredToken } from "../../lib/api";
+import { useWebLang } from "../../lib/i18n";
 import { getCached, getPreferredDistrictId, setCached, setPreferredDistrictId } from "../../lib/cache";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { SKILL_TIER_META } from "../components/SkillCard";
@@ -27,6 +28,9 @@ interface ProviderRow {
   bio?: string;
   avgRating: number;
   totalReviews: number;
+  reliabilityScore?: number;
+  completedJobsCount?: number;
+  nextAvailableLabel?: string;
   skillTier?: string;
   skillCardNumber?: string | null;
   experienceYears?: number;
@@ -37,6 +41,7 @@ interface ProviderRow {
   showLocation?: boolean;
   district?: { name: string };
   staff?: { id: string }[];
+  credentials?: { documentUrl?: string | null }[];
   services: { service: { id: string; name: string; isCustom?: boolean }; price: number }[];
 }
 
@@ -57,6 +62,7 @@ interface PaginationMeta {
 }
 
 export default function ProvidersPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const { ui } = useWebLang();
   const initialParams = use(searchParams);
   const [list, setList] = useState<ProviderRow[]>([]);
   const [districts, setDistricts] = useState<{ id: string; name: string; slug?: string }[]>([]);
@@ -375,35 +381,47 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
         </div>
       </div>
 
-      {/* 6 Super-Category Filter Tabs */}
+      {/* 6-Tile Visual Super-Category Grid */}
       {categories.length > 0 && (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          <button
-            type="button"
-            className={`btn btn-sm ${superCatId === "" && !categoryId ? "" : "btn-outline"}`}
-            onClick={() => {
-              setSuperCatId("");
-              setCategoryId("");
-              setServiceId("");
-            }}
-          >
-            All Categories
-          </button>
-          {SUPER_CATEGORIES.map((sc) => {
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          {SUPER_CATEGORIES.map((sc, idx) => {
             const active = superCatId === sc.id;
+            const tone = AVATAR_TONES[idx % AVATAR_TONES.length];
             return (
               <button
                 key={sc.id}
                 type="button"
-                className={`btn btn-sm ${active ? "" : "btn-outline"}`}
                 onClick={() => {
                   const next = active ? "" : sc.id;
                   setSuperCatId(next);
                   setCategoryId("");
                   setServiceId("");
                 }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "11px 14px",
+                  borderRadius: 14,
+                  cursor: "pointer",
+                  textAlign: "left",
+                  border: active ? "1.5px solid var(--primary)" : `1px solid ${tone.border}`,
+                  background: active ? "var(--primary)" : tone.bg,
+                  color: active ? "#ffffff" : "var(--ink)",
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  boxShadow: "var(--shadow-sm)",
+                }}
               >
-                {sc.icon} {sc.shortLabel}
+                <span style={{ fontSize: 20 }}>{sc.icon}</span>
+                <span>{sc.shortLabel}</span>
               </button>
             );
           })}
@@ -522,7 +540,7 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: 12, color: "#2563eb", fontWeight: 600, marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: "var(--primary)", fontWeight: 600, marginTop: 2 }}>
                     Standard Rate: ₹{s.basePrice}{s.unit ? ` / ${s.unit}` : ""}
                   </div>
                 </button>
@@ -539,35 +557,46 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
           {list.map((p, idx) => {
             const tier = SKILL_TIER_META[p.skillTier ?? "BASIC"] ?? SKILL_TIER_META.BASIC;
             const avTone = AVATAR_TONES[idx % AVATAR_TONES.length];
+            const minPrice = p.services.length > 0 ? Math.min(...p.services.map((s) => s.price)) : null;
+            const workPhoto = p.credentials?.find((c) => c.documentUrl)?.documentUrl;
             return (
               <div key={p.id} className="card card-interactive" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 10 }}>
                     <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                      <div
-                        style={{
-                          width: 42,
-                          height: 42,
-                          borderRadius: 12,
-                          background: avTone.bg,
-                          border: `1px solid ${avTone.border}`,
-                          color: avTone.text,
-                          fontWeight: 800,
-                          fontSize: 16,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {p.displayName.slice(0, 1).toUpperCase()}
-                      </div>
+                      {workPhoto ? (
+                        <img
+                          src={workPhoto.startsWith("http") ? workPhoto : `${API_FILES}${workPhoto}`}
+                          alt={p.displayName}
+                          style={{ width: 44, height: 44, borderRadius: 12, objectFit: "cover", border: "1px solid var(--border)", flexShrink: 0 }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: 12,
+                            background: avTone.bg,
+                            border: `1px solid ${avTone.border}`,
+                            color: avTone.text,
+                            fontWeight: 800,
+                            fontSize: 16,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {p.displayName.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
                       <div>
                         <h3 style={{ margin: 0, fontSize: 17 }}>{p.displayName}</h3>
                         <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
                           📍 {p.district?.name ?? "Bareilly"}
                           {p.pincodeCode ? ` · ${p.pincodeCode}` : ""}
-                          {typeof p.experienceYears === "number" && p.experienceYears > 0 ? ` · ${p.experienceYears}+ yrs` : ""}
+                          {` · ⭐ ${p.reliabilityScore ?? 100}%`}
+                          {typeof p.completedJobsCount === "number" ? ` · ${p.completedJobsCount} ${ui.jobsDone}` : ""}
                         </div>
                       </div>
                     </div>
@@ -592,6 +621,16 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
                   </div>
 
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                    {minPrice !== null && (
+                      <span className="pill" style={{ background: "var(--primary-soft)", color: "var(--primary)", fontSize: 11 }}>
+                        {ui.startsAt} ₹{minPrice}
+                      </span>
+                    )}
+                    {p.nextAvailableLabel && (
+                      <span className="pill pill-green" style={{ fontSize: 11 }}>
+                        {p.nextAvailableLabel}
+                      </span>
+                    )}
                     <span
                       style={{
                         fontSize: 11,

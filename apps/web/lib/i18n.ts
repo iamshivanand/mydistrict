@@ -1,4 +1,8 @@
-export type Lang = "en" | "hi";
+"use client";
+import { useEffect, useState } from "react";
+import { UI_STRINGS, type UiLang } from "@mydistrict/shared-types";
+
+export type Lang = UiLang;
 
 const LANG_KEY = "md_lang";
 
@@ -11,6 +15,17 @@ export function setStoredLang(lang: Lang) {
   if (typeof window === "undefined") return;
   localStorage.setItem(LANG_KEY, lang);
   window.dispatchEvent(new Event("md-lang-change"));
+}
+
+export function useWebLang() {
+  const [lang, setLang] = useState<Lang>("en");
+  useEffect(() => {
+    setLang(getStoredLang());
+    const onLang = () => setLang(getStoredLang());
+    window.addEventListener("md-lang-change", onLang);
+    return () => window.removeEventListener("md-lang-change", onLang);
+  }, []);
+  return { lang, t: STRINGS[lang], ui: UI_STRINGS[lang] };
 }
 
 export const STRINGS: Record<Lang, Record<string, string>> = {

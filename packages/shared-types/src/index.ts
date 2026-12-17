@@ -5,3 +5,4 @@ export * from "./dtos";
 export * from "./serviceProfiles";
 export * from "./serviceBlueprints";
 export * from "./categoryGroups";
+export * from "./uiStrings";

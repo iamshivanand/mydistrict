@@ -7,6 +7,7 @@ import { ServiceDetailsBadges } from "../components/ServiceSpecificUI";
 import { CompletionProofCard } from "../components/service-modules/CompletionProofCard";
 import { InvoiceModal, type InvoiceData } from "../components/InvoiceModal";
 import { useRealtime } from "../../lib/useRealtime";
+import { useWebLang } from "../../lib/i18n";
 
 interface BookingRow {
   id: string;
@@ -53,11 +54,15 @@ interface ChatMsg {
   createdAt: string;
 }
 
-const STEPS = ["REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED"] as const;
-
 export default function Bookings() {
+  const { lang, ui } = useWebLang();
+  const trackerSteps = lang === "hi"
+    ? ["अनुरोध", "पुष्टि", "रास्ते में", "काम जारी", "पूर्ण"]
+    : ["Requested", "Confirmed", "On The Way", "Working", "Done"];
   const [list, setList] = useState<BookingRow[]>([]);
   const [msg, setMsg] = useState("");
+  const [moreId, setMoreId] = useState<string | null>(null);
+  const [otpById, setOtpById] = useState<Record<string, string>>({});
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [rescheduleAt, setRescheduleAt] = useState("");
@@ -128,6 +133,7 @@ export default function Bookings() {
   async function showCode(id: string) {
     try {
       const d = await api().get<{ code: string }>(`/bookings/${id}/completion-code`);
+      setOtpById((prev) => ({ ...prev, [id]: d.code }));
       setMsg(`Share this OTP with provider at completion: ${d.code}`);
     } catch (e) {
       setMsg(String(e));
@@ -211,11 +217,12 @@ export default function Bookings() {
     }
   }
 
-  async function sendChat(bookingId: string) {
-    if (!chatText.trim()) return;
+  async function sendChat(bookingId: string, overrideText?: string) {
+    const body = (overrideText ?? chatText).trim();
+    if (!body) return;
     try {
-      await api().post(`/bookings/${bookingId}/messages`, { body: chatText.trim() });
-      setChatText("");
+      await api().post(`/bookings/${bookingId}/messages`, { body });
+      if (!overrideText) setChatText("");
       const res = await api().get<{ messages: ChatMsg[] }>(`/bookings/${bookingId}/messages`);
       setChatMessages(res.messages ?? []);
     } catch (e) {
@@ -332,7 +339,6 @@ export default function Bookings() {
       {msg && <div className="alert" style={{ marginBottom: 16 }}>{msg}</div>}
       <div style={{ display: "grid", gap: 14 }}>
         {list.map((b) => {
-          const stepIdx = STEPS.indexOf(b.status as (typeof STEPS)[number]);
           const total = b.priceFinal ?? b.priceQuoted;
           return (
             <div key={b.id} className="card">
@@ -391,29 +397,75 @@ export default function Bookings() {
               </div>
 
               {b.status !== "CANCELLED" && (
-                <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
-                  {STEPS.map((st, idx) => (
-                    <span
-                      key={st}
-                      className={`pill ${idx <= stepIdx ? "pill-green" : ""}`}
-                      style={{
-                        fontSize: 11,
-                        background: idx <= stepIdx ? undefined : "#f1f5f9",
-                        color: idx <= stepIdx ? undefined : "#64748b",
-                      }}
-                    >
-                      {idx <= stepIdx ? "✓ " : ""}{st.replace("_", " ")}
-                    </span>
-                  ))}
-                  {b.status === "REQUESTED" && b.acceptDeadlineAt && (
-                    <span className="pill pill-amber" style={{ fontSize: 11 }}>
-                      ⏱ Auto-switches if no reply by {new Date(b.acceptDeadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  )}
-                  {(b.reassignedCount ?? 0) > 0 && (
-                    <span className="pill pill-blue" style={{ fontSize: 11 }}>
-                      🔄 Matched to backup pro
-                    </span>
+                (() => {
+                  const stageIdx =
+                    b.status === "COMPLETED" ? 4
+                    : b.status === "IN_PROGRESS" ? 3
+                    : b.status === "CONFIRMED" && b.providerCheckedInAt ? 2
+                    : b.status === "CONFIRMED" ? 1
+                    : 0;
+                  return (
+                    <div style={{ marginTop: 12, padding: "12px 10px", background: "var(--bg)", borderRadius: 10, border: "1px solid var(--border)" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                        {trackerSteps.map((st, idx) => {
+                          const done = idx <= stageIdx;
+                          const current = idx === stageIdx;
+                          return (
+                            <div key={st} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                              <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
+                                <div style={{ flex: 1, height: 3, background: idx === 0 ? "transparent" : done ? "var(--success)" : "#e2e8f0" }} />
+                                <div style={{
+                                  width: current ? 24 : 20, height: current ? 24 : 20, borderRadius: 999,
+                                  background: done ? "var(--success)" : "#e2e8f0",
+                                  color: done ? "#fff" : "#64748b",
+                                  display: "flex", alignItems: "center", justifyContent: "center",
+                                  fontSize: 11, fontWeight: 700,
+                                  boxShadow: current ? "0 0 0 3px rgba(42,157,143,0.22)" : "none",
+                                }}>
+                                  {done ? "✓" : idx + 1}
+                                </div>
+                                <div style={{ flex: 1, height: 3, background: idx === trackerSteps.length - 1 ? "transparent" : idx < stageIdx ? "var(--success)" : "#e2e8f0" }} />
+                              </div>
+                              <span style={{ marginTop: 5, fontSize: 11, fontWeight: current ? 700 : 500, color: done ? "var(--text)" : "var(--text-muted)", textAlign: "center" }}>
+                                {st}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {(b.status === "REQUESTED" && b.acceptDeadlineAt) || (b.reassignedCount ?? 0) > 0 ? (
+                        <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                          {b.status === "REQUESTED" && b.acceptDeadlineAt && (
+                            <span className="pill pill-amber" style={{ fontSize: 11 }}>
+                              ⏱ Auto-switches if no reply by {new Date(b.acceptDeadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                          )}
+                          {(b.reassignedCount ?? 0) > 0 && (
+                            <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                              🔄 Matched to backup pro
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })()
+              )}
+
+              {b.status === "IN_PROGRESS" && (
+                <div style={{ marginTop: 12, padding: "12px 14px", borderRadius: 10, background: "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)", border: "1px solid #fcd34d", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", textTransform: "uppercase", letterSpacing: 0.4 }}>🔐 Completion OTP</div>
+                    <div style={{ fontSize: 12.5, color: "#78350f", marginTop: 2 }}>{ui.otpBannerTitle}</div>
+                  </div>
+                  {otpById[b.id] ? (
+                    <div style={{ background: "#fff", border: "1.5px dashed #d97706", borderRadius: 8, padding: "6px 14px", fontSize: 20, fontWeight: 800, letterSpacing: 4, color: "#92400e" }}>
+                      {otpById[b.id]}
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn-sm" style={{ background: "#d97706" }} onClick={() => showCode(b.id)}>
+                      Show OTP
+                    </button>
                   )}
                 </div>
               )}
@@ -464,80 +516,95 @@ export default function Bookings() {
                 existingProof={b.completionProof ?? null}
               />
 
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <button type="button" className="btn btn-sm" onClick={() => openChat(b.id)}>
+                  💬 {chatId === b.id ? "Close Chat" : ui.chatWithPro}
+                </button>
                 {b.status === "REQUESTED" && (
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => void reassignBooking(b.id)}>
                     🔄 Try Another Pro
                   </button>
                 )}
-                {b.status !== "COMPLETED" && b.status !== "CANCELLED" && (
-                  <>
-                    <button className="btn btn-outline btn-sm" onClick={() => showCode(b.id)}>
-                      Show Completion OTP
-                    </button>
-                    <label className="btn btn-outline btn-sm" style={{ cursor: "pointer" }}>
-                      📷 Add Issue Photos
-                      <input type="file" accept="image/*" multiple hidden onChange={(e) => uploadPhotos(b.id, e.target.files)} />
-                    </label>
-                  </>
+                {b.paymentMode === "ONLINE" && b.paymentStatus === "PENDING" && b.status !== "CANCELLED" && (
+                  <button type="button" className="btn btn-sm" style={{ background: "var(--success)" }} onClick={() => payOnline(b.id)}>
+                    💳 Pay ₹{total} Online
+                  </button>
                 )}
-                <button className="btn btn-outline btn-sm" onClick={() => openChat(b.id)}>
-                  💬 Chat
-                </button>
+                {b.status === "COMPLETED" && !b.review && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setReviewingId(reviewingId === b.id ? null : b.id)}>
+                    ⭐ Rate Service
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
-                  onClick={() => setDisputeId(disputeId === b.id ? null : b.id)}
+                  onClick={() => setMoreId(moreId === b.id ? null : b.id)}
                 >
-                  🛡️ Report Issue
+                  ⋯ {ui.moreActions}
                 </button>
-                {b.status === "COMPLETED" && (
-                  <>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => viewInvoice(b.id)}>
-                      🧾 Invoice / Receipt
-                    </button>
-                    {b.provider?.id && (
-                      <a href={`/providers/${b.provider.id}`} className="btn btn-outline btn-sm">
-                        🔁 Book Again
-                      </a>
-                    )}
-                  </>
-                )}
-                {b.paymentMode === "ONLINE" && b.paymentStatus === "PENDING" && b.status !== "CANCELLED" && (
-                  <button className="btn btn-sm" onClick={() => payOnline(b.id)}>
-                    Pay ₹{total} Online
-                  </button>
-                )}
-                {["REQUESTED", "CONFIRMED"].includes(b.status) && (
-                  <>
-                    <button
-                      className="btn btn-outline btn-sm"
-                      onClick={() => setRescheduleId(rescheduleId === b.id ? null : b.id)}
-                    >
-                      Reschedule
-                    </button>
-                    <button
-                      className="btn btn-outline btn-sm"
-                      onClick={() => {
-                        setCancelId(cancelId === b.id ? null : b.id);
-                        setCancelReason("");
-                      }}
-                    >
-                      Cancel Booking
-                    </button>
-                  </>
-                )}
-                {b.status === "COMPLETED" && !b.review && (
-                  <button className="btn btn-sm" onClick={() => setReviewingId(reviewingId === b.id ? null : b.id)}>
-                    Rate Service
-                  </button>
-                )}
-                {b.status === "COMPLETED" && !b.warrantyClaimedAt && (
-                  <button className="btn btn-outline btn-sm" onClick={() => setWarrantyId(warrantyId === b.id ? null : b.id)}>
-                    🛡️ 7-Day Warranty Issue
-                  </button>
-                )}
               </div>
+
+              {moreId === b.id && (
+                <div style={{ display: "flex", gap: 8, marginTop: 10, padding: "10px 12px", background: "var(--bg)", borderRadius: 8, border: "1px solid var(--border)", flexWrap: "wrap", alignItems: "center" }}>
+                  {b.status !== "COMPLETED" && b.status !== "CANCELLED" && (
+                    <>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => showCode(b.id)}>
+                        Show Completion OTP
+                      </button>
+                      <label className="btn btn-outline btn-sm" style={{ cursor: "pointer" }}>
+                        📷 Add Issue Photos
+                        <input type="file" accept="image/*" multiple hidden onChange={(e) => uploadPhotos(b.id, e.target.files)} />
+                      </label>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setDisputeId(disputeId === b.id ? null : b.id)}
+                  >
+                    🛡️ Report Issue
+                  </button>
+                  {b.status === "COMPLETED" && (
+                    <>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => viewInvoice(b.id)}>
+                        🧾 Invoice / Receipt
+                      </button>
+                      {b.provider?.id && (
+                        <a href={`/providers/${b.provider.id}`} className="btn btn-outline btn-sm">
+                          🔁 Book Again
+                        </a>
+                      )}
+                      {!b.warrantyClaimedAt && (
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setWarrantyId(warrantyId === b.id ? null : b.id)}>
+                          🛡️ 7-Day Warranty Issue
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {["REQUESTED", "CONFIRMED"].includes(b.status) && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setRescheduleId(rescheduleId === b.id ? null : b.id)}
+                      >
+                        Reschedule
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ color: "#991b1b" }}
+                        onClick={() => {
+                          setCancelId(cancelId === b.id ? null : b.id);
+                          setCancelReason("");
+                        }}
+                      >
+                        Cancel Booking
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
               {b.warrantyClaimedAt && (
                 <div className="alert" style={{ marginTop: 10 }}>
@@ -570,7 +637,7 @@ export default function Bookings() {
                           style={{
                             padding: "6px 10px",
                             borderRadius: 8,
-                            background: m.senderRole === "CONSUMER" ? "#eff6ff" : "#f1f5f9",
+                            background: m.senderRole === "CONSUMER" ? "var(--primary-soft)" : "#f1f5f9",
                             fontSize: 13,
                           }}
                         >
@@ -578,6 +645,19 @@ export default function Bookings() {
                         </div>
                       ))
                     )}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                    {ui.quickReplies.map((qr) => (
+                      <button
+                        key={qr}
+                        type="button"
+                        className="pill"
+                        style={{ cursor: "pointer", background: "var(--primary-soft)", color: "var(--primary-dark)", border: "1px solid var(--border)", fontSize: 12, fontWeight: 600 }}
+                        onClick={() => sendChat(b.id, qr)}
+                      >
+                        {qr}
+                      </button>
+                    ))}
                   </div>
                   <div style={{ fontSize: 11.5, color: "#475569", marginBottom: 6 }}>
                     🔒 <strong>Platform Chat Only:</strong> Sharing phone numbers or WhatsApp links is blocked for your safety.
@@ -667,7 +747,7 @@ export default function Bookings() {
         })}
         {list.length === 0 && (
           <div className="card" style={{ textAlign: "center", color: "#64748b", padding: 36 }}>
-            No bookings yet. <a href="/providers" style={{ color: "#2563eb", fontWeight: 600 }}>Browse services →</a>
+            No bookings yet. <a href="/providers" style={{ color: "var(--primary)", fontWeight: 600 }}>Browse services →</a>
           </div>
         )}
       </div>

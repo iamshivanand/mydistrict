@@ -12,6 +12,8 @@ import {
 } from "react-native";
 import { api, API_FILES, BookingItem, getTokenSync } from "../api";
 import { MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
+import { SkeletonList } from "../components/SkeletonCard";
+import { useLang } from "../i18n";
 import { COLORS } from "../theme";
 
 interface Props {
@@ -19,6 +21,7 @@ interface Props {
 }
 
 export function BookingsScreen({ onRequireLogin }: Props) {
+  const { t } = useLang();
   const [bookings, setBookings] = useState<Array<BookingItem & {
     priceFinal?: number | null;
     priceNote?: string | null;
@@ -41,6 +44,11 @@ export function BookingsScreen({ onRequireLogin }: Props) {
   const [warrantyText, setWarrantyText] = useState("");
   const [disputeId, setDisputeId] = useState<string | null>(null);
   const [disputeText, setDisputeText] = useState("");
+  const [moreId, setMoreId] = useState<string | null>(null);
+  const [otpMap, setOtpMap] = useState<Record<string, string>>({});
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [chatMsgs, setChatMsgs] = useState<Array<{ id: string; senderRole: string; body: string }>>([]);
+  const [chatText, setChatText] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -156,7 +164,34 @@ export function BookingsScreen({ onRequireLogin }: Props) {
   async function showCompletionOtp(id: string) {
     try {
       const d = await api.get<{ code: string }>(`/bookings/${id}/completion-code`);
-      setMsg(`Share this OTP with provider at completion: ${d.code}`);
+      setOtpMap((m) => ({ ...m, [id]: d.code }));
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function openChat(id: string) {
+    if (chatId === id) {
+      setChatId(null);
+      return;
+    }
+    setChatId(id);
+    try {
+      const res = await api.get<{ messages: typeof chatMsgs }>(`/bookings/${id}/messages`);
+      setChatMsgs(res.messages ?? []);
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function sendChat(id: string, overrideText?: string) {
+    const body = (overrideText ?? chatText).trim();
+    if (!body) return;
+    try {
+      await api.post(`/bookings/${id}/messages`, { body });
+      if (!overrideText) setChatText("");
+      const res = await api.get<{ messages: typeof chatMsgs }>(`/bookings/${id}/messages`);
+      setChatMsgs(res.messages ?? []);
     } catch (e) {
       setMsg((e as Error).message);
     }
@@ -216,7 +251,7 @@ export function BookingsScreen({ onRequireLogin }: Props) {
     <View style={styles.container}>
       {msg ? <Text style={styles.banner}>{msg}</Text> : null}
       {loading ? (
-        <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 24 }} />
+        <SkeletonList count={3} />
       ) : (
         <FlatList
           data={bookings}
@@ -272,12 +307,60 @@ export function BookingsScreen({ onRequireLogin }: Props) {
           ListEmptyComponent={<Text style={styles.empty}>No bookings yet. Browse providers to book!</Text>}
           renderItem={({ item }) => {
             const total = item.priceFinal ?? item.priceQuoted;
+            const stageIdx =
+              item.status === "COMPLETED"
+                ? 4
+                : item.status === "IN_PROGRESS"
+                  ? 3
+                  : item.providerCheckedInAt
+                    ? 2
+                    : item.status === "CONFIRMED"
+                      ? 1
+                      : 0;
+            const trackSteps = ["Req", "Conf", "Way", "Work", "Done"];
             return (
               <View style={styles.card}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.title}>{item.service?.name ?? "Service"}</Text>
                   <Text style={styles.status}>{item.status}</Text>
                 </View>
+
+                {item.status !== "CANCELLED" ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", marginTop: 8, marginBottom: 4 }}>
+                    {trackSteps.map((lbl, idx) => (
+                      <View key={lbl} style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+                        <View style={{ alignItems: "center", flex: 1 }}>
+                          <View style={[styles.dot, idx <= stageIdx && styles.dotActive]}>
+                            <Text style={{ fontSize: 9, fontWeight: "800", color: idx <= stageIdx ? "#fff" : COLORS.muted }}>
+                              {idx <= stageIdx ? "✓" : idx + 1}
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 10, fontWeight: "700", color: idx <= stageIdx ? COLORS.ink : COLORS.muted, marginTop: 2 }}>
+                            {lbl}
+                          </Text>
+                        </View>
+                        {idx < trackSteps.length - 1 ? (
+                          <View style={{ height: 2, width: 10, backgroundColor: idx < stageIdx ? COLORS.success : COLORS.border, marginBottom: 12 }} />
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {item.status === "IN_PROGRESS" ? (
+                  <View style={styles.otpBanner}>
+                    <Text style={{ fontSize: 11.5, fontWeight: "700", color: COLORS.ink }}>{t.otpBannerTitle}</Text>
+                    {otpMap[item.id] ? (
+                      <Text style={{ fontSize: 18, fontWeight: "800", color: COLORS.primary, letterSpacing: 3, marginTop: 2 }}>
+                        {otpMap[item.id]}
+                      </Text>
+                    ) : (
+                      <TouchableOpacity onPress={() => void showCompletionOtp(item.id)} style={{ marginTop: 4 }}>
+                        <Text style={{ fontSize: 12.5, fontWeight: "800", color: COLORS.primary }}>Tap to reveal 6-digit OTP →</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ) : null}
                 <Text style={styles.meta}>
                   {item.paymentMode} / {item.paymentStatus} · ₹{total}
                   {item.priceNote ? ` (${item.priceNote})` : ""}
@@ -369,14 +452,12 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                 ) : null}
 
                 <View style={styles.actions}>
+                  <TouchableOpacity style={styles.secondaryBtn} onPress={() => void openChat(item.id)}>
+                    <Text style={styles.secondaryText}>💬 {t.chatWithPro}</Text>
+                  </TouchableOpacity>
                   {item.status === "REQUESTED" ? (
                     <TouchableOpacity style={styles.secondaryBtn} onPress={() => void reassignBooking(item.id)}>
                       <Text style={styles.secondaryText}>🔄 Switch Pro</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {item.status !== "COMPLETED" && item.status !== "CANCELLED" ? (
-                    <TouchableOpacity style={styles.secondaryBtn} onPress={() => showCompletionOtp(item.id)}>
-                      <Text style={styles.secondaryText}>Completion OTP</Text>
                     </TouchableOpacity>
                   ) : null}
                   {item.paymentMode === "ONLINE" && item.paymentStatus === "PENDING" && item.status !== "CANCELLED" ? (
@@ -384,36 +465,97 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                       <Text style={styles.btnText}>Pay ₹{total}</Text>
                     </TouchableOpacity>
                   ) : null}
-                  {["REQUESTED", "CONFIRMED"].includes(item.status) ? (
-                    <TouchableOpacity style={styles.cancelBtn} onPress={() => cancelBooking(item.id)}>
-                      <Text style={styles.cancelText}>Cancel</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {item.status === "COMPLETED" ? (
-                    <>
-                      <TouchableOpacity
-                        style={styles.secondaryBtn}
-                        onPress={() => setReviewingId(reviewingId === item.id ? null : item.id)}
-                      >
-                        <Text style={styles.secondaryText}>Rate</Text>
-                      </TouchableOpacity>
-                      {!item.warrantyClaimedAt ? (
-                        <TouchableOpacity
-                          style={styles.secondaryBtn}
-                          onPress={() => setWarrantyId(warrantyId === item.id ? null : item.id)}
-                        >
-                          <Text style={styles.secondaryText}>🛡️ Warranty</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </>
-                  ) : null}
                   <TouchableOpacity
                     style={styles.secondaryBtn}
-                    onPress={() => setDisputeId(disputeId === item.id ? null : item.id)}
+                    onPress={() => setMoreId(moreId === item.id ? null : item.id)}
                   >
-                    <Text style={styles.secondaryText}>⚠️ Raise Dispute</Text>
+                    <Text style={styles.secondaryText}>⋯ {t.moreActions}</Text>
                   </TouchableOpacity>
                 </View>
+
+                {moreId === item.id ? (
+                  <View style={[styles.actions, { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.border }]}>
+                    {item.status !== "COMPLETED" && item.status !== "CANCELLED" ? (
+                      <TouchableOpacity style={styles.secondaryBtn} onPress={() => void showCompletionOtp(item.id)}>
+                        <Text style={styles.secondaryText}>Completion OTP</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {["REQUESTED", "CONFIRMED"].includes(item.status) ? (
+                      <TouchableOpacity style={styles.cancelBtn} onPress={() => cancelBooking(item.id)}>
+                        <Text style={styles.cancelText}>Cancel</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {item.status === "COMPLETED" ? (
+                      <>
+                        <TouchableOpacity
+                          style={styles.secondaryBtn}
+                          onPress={() => setReviewingId(reviewingId === item.id ? null : item.id)}
+                        >
+                          <Text style={styles.secondaryText}>Rate</Text>
+                        </TouchableOpacity>
+                        {!item.warrantyClaimedAt ? (
+                          <TouchableOpacity
+                            style={styles.secondaryBtn}
+                            onPress={() => setWarrantyId(warrantyId === item.id ? null : item.id)}
+                          >
+                            <Text style={styles.secondaryText}>🛡️ Warranty</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <TouchableOpacity
+                      style={styles.secondaryBtn}
+                      onPress={() => setDisputeId(disputeId === item.id ? null : item.id)}
+                    >
+                      <Text style={styles.secondaryText}>⚠️ Raise Dispute</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+
+                {chatId === item.id ? (
+                  <View style={styles.reviewBox}>
+                    <Text style={{ fontSize: 11, color: COLORS.muted }}>
+                      🔒 Platform Chat Only — sharing phone numbers or WhatsApp links is blocked.
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      {t.quickReplies.map((qr) => (
+                        <TouchableOpacity
+                          key={qr}
+                          style={[styles.secondaryBtn, { paddingHorizontal: 9, paddingVertical: 5 }]}
+                          onPress={() => void sendChat(item.id, qr)}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: "700", color: COLORS.primary }}>{qr}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    {chatMsgs.map((m) => (
+                      <View
+                        key={m.id}
+                        style={{
+                          padding: 8,
+                          borderRadius: 8,
+                          backgroundColor: m.senderRole === "CONSUMER" ? COLORS.primarySoft : COLORS.bg,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12.5, color: COLORS.ink }}>
+                          <Text style={{ fontWeight: "700" }}>{m.senderRole === "CONSUMER" ? "You" : "Pro"}: </Text>
+                          {m.body}
+                        </Text>
+                      </View>
+                    ))}
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <TextInput
+                        style={[styles.input, { flex: 1 }]}
+                        value={chatText}
+                        onChangeText={setChatText}
+                        placeholder="Message provider..."
+                      />
+                      <TouchableOpacity style={styles.btnSmall} onPress={() => void sendChat(item.id)}>
+                        <Text style={styles.btnText}>Send</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null}
 
                 {disputeId === item.id ? (
                   <View style={styles.reviewBox}>
@@ -476,12 +618,29 @@ const styles = StyleSheet.create({
   container: { flex: 1, padding: 12 },
   center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   banner: {
-    backgroundColor: "#eff6ff",
-    color: "#1d4ed8",
+    backgroundColor: COLORS.primarySoft,
+    color: COLORS.primary,
     padding: 10,
     borderRadius: 8,
     marginBottom: 8,
     fontWeight: "600",
+  },
+  dot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dotActive: { backgroundColor: COLORS.success },
+  otpBanner: {
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
   },
   card: {
     backgroundColor: COLORS.surface,

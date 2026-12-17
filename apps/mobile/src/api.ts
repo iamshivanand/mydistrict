@@ -104,6 +104,7 @@ export interface District {
 export interface ProviderServiceItem {
   serviceId: string;
   price: number;
+  durationMin?: number;
   subServices?: Array<{ name: string; price: number }>;
   service: {
     id: string;
@@ -138,6 +139,8 @@ export interface ProviderSummary {
   skillHeadline?: string | null;
   experienceYears?: number;
   reliabilityScore?: number;
+  completedJobsCount?: number;
+  nextAvailableLabel?: string;
   isEmergencyReady?: boolean;
   pincodeCode?: string | null;
   credentials?: SkillCredential[];

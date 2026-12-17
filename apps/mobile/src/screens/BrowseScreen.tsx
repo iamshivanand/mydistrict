@@ -5,12 +5,14 @@ import {
   TextInput,
   FlatList,
   TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
+  Modal,
+  Image,
   StyleSheet,
 } from "react-native";
-import { api, District, getTokenSync, ProviderSummary } from "../api";
+import { api, API_FILES, District, getTokenSync, ProviderSummary } from "../api";
 import { SUPER_CATEGORIES, resolveSuperCategoryId } from "@mydistrict/shared-types";
+import { useLang } from "../i18n";
+import { SkeletonList } from "../components/SkeletonCard";
 import {
   getCached,
   getPreferredDistrictId,
@@ -40,6 +42,7 @@ interface PaginationMeta {
 }
 
 export function BrowseScreen({ onSelectProvider }: Props) {
+  const { t } = useLang();
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [districts, setDistricts] = useState<(District & { slug?: string })[]>([]);
   const [categories, setCategories] = useState<CategoryChip[]>([]);
@@ -62,6 +65,22 @@ export function BrowseScreen({ onSelectProvider }: Props) {
   const [error, setError] = useState("");
   const [userLocation, setUserLocation] = useState<SavedPinLocation | null>(null);
   const [locModalOpen, setLocModalOpen] = useState(false);
+  const [locationSheetOpen, setLocationSheetOpen] = useState(false);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+
+  const activeDistrictName =
+    districts.find((d) => d.id === districtId)?.name ?? (districtId ? "District" : t.allDistricts);
+  const activeFilterCount = (urgentOnly ? 1 : 0) + (savedOnly ? 1 : 0) + (sortBy !== "rating" ? 1 : 0);
+
+  function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
 
   async function loadCatalog() {
     const cachedD = getCached<(District & { slug?: string })[]>("catalog:districts");
@@ -235,19 +254,19 @@ export function BrowseScreen({ onSelectProvider }: Props) {
             paddingVertical: 9,
             marginBottom: 12,
           }}
-          onPress={() => setLocModalOpen(true)}
+          onPress={() => setLocationSheetOpen(true)}
         >
           <Text style={{ color: COLORS.ink, fontSize: 12.5, fontWeight: "700", flex: 1 }} numberOfLines={1}>
-            📍 {userLocation ? userLocation.addressText : "Bareilly · Tap to set GPS / Map Pin"}
+            📍 {activeDistrictName}{userLocation ? ` · ${userLocation.addressText}` : " · GPS Pin"}
           </Text>
           <Text style={{ color: COLORS.primary, fontSize: 12, fontWeight: "800", marginLeft: 8 }}>Change</Text>
         </TouchableOpacity>
-        <Text style={styles.heroTitle}>Find trusted pros nearby</Text>
-        <Text style={styles.heroSub}>ID-verified technicians &amp; local shops with 7-day warranty</Text>
+        <Text style={styles.heroTitle}>{t.findPros}</Text>
+        <Text style={styles.heroSub}>{t.heroSub}</Text>
         <View style={styles.searchRow}>
           <TextInput
             style={styles.searchInput}
-            placeholder="Search by provider name..."
+            placeholder={t.searchPlaceholder}
             placeholderTextColor="#94a3b8"
             value={query}
             onChangeText={setQuery}
@@ -255,74 +274,39 @@ export function BrowseScreen({ onSelectProvider }: Props) {
             returnKeyType="search"
           />
           <TouchableOpacity style={styles.searchBtn} onPress={loadProviders}>
-            <Text style={styles.searchBtnText}>Go</Text>
+            <Text style={styles.searchBtnText}>{t.go}</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-        <TouchableOpacity
-          style={[styles.chip, urgentOnly && styles.chipActive]}
-          onPress={() => setUrgentOnly((v) => !v)}
-        >
-          <Text style={[styles.chipText, urgentOnly && styles.chipTextActive]}>🚨 24×7 Urgent</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.chip, districtId === "" && styles.chipActive]}
-          onPress={() => {
-            setDistrictId("");
-            setPreferredDistrictId("");
-          }}
-        >
-          <Text style={[styles.chipText, districtId === "" && styles.chipTextActive]}>All Districts</Text>
-        </TouchableOpacity>
-        {districts.map((d) => (
-          <TouchableOpacity
-            key={d.id}
-            style={[styles.chip, districtId === d.id && styles.chipActive]}
-            onPress={() => {
-              setDistrictId(d.id);
-              setPreferredDistrictId(d.id);
-            }}
-          >
-            <Text style={[styles.chipText, districtId === d.id && styles.chipTextActive]}>{d.name}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
+      {/* 2x3 Visual Super-Category Grid */}
       {categories.length > 0 ? (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-            <TouchableOpacity
-              style={[styles.chip, superCatId === "" && categoryId === "" && styles.chipActive]}
-              onPress={() => {
-                setSuperCatId("");
-                setCategoryId("");
-              }}
-            >
-              <Text style={[styles.chipText, superCatId === "" && categoryId === "" && styles.chipTextActive]}>
-                All Categories
-              </Text>
-            </TouchableOpacity>
-            {SUPER_CATEGORIES.map((sc) => {
+          <View style={styles.gridWrap}>
+            {SUPER_CATEGORIES.map((sc, idx) => {
               const active = superCatId === sc.id;
+              const tone = TONES[idx % TONES.length];
               return (
                 <TouchableOpacity
                   key={sc.id}
-                  style={[styles.chip, active && styles.chipActive]}
+                  style={[
+                    styles.gridTile,
+                    { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border },
+                  ]}
                   onPress={() => {
                     const next = active ? "" : sc.id;
                     setSuperCatId(next);
                     setCategoryId("");
                   }}
                 >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                    {sc.icon} {sc.shortLabel}
+                  <Text style={styles.gridIcon}>{sc.icon}</Text>
+                  <Text style={[styles.gridLabel, { color: active ? "#ffffff" : COLORS.ink }]} numberOfLines={1}>
+                    {sc.shortLabel}
                   </Text>
                 </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </View>
 
           {superCatId ? (
             <FlatList
@@ -355,30 +339,31 @@ export function BrowseScreen({ onSelectProvider }: Props) {
         </>
       ) : null}
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-        {(
-          [
-            { key: "rating", label: "★ Top Rated" },
-            { key: "price_asc", label: "₹ Low → High" },
-            { key: "price_desc", label: "₹ High → Low" },
-            { key: "reviews", label: "💬 Most Reviewed" },
-          ] as const
-        ).map((s) => (
-          <TouchableOpacity
-            key={s.key}
-            style={[styles.chip, sortBy === s.key && styles.chipActive]}
-            onPress={() => setSortBy(s.key)}
-          >
-            <Text style={[styles.chipText, sortBy === s.key && styles.chipTextActive]}>{s.label}</Text>
-          </TouchableOpacity>
-        ))}
+      {/* Single Filter & Sort Action Bar */}
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <TouchableOpacity
-          style={[styles.chip, savedOnly && styles.chipActive]}
-          onPress={() => setSavedOnly((v) => !v)}
+          style={[styles.chip, { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: activeFilterCount > 0 ? COLORS.primarySoft : "#fff", borderColor: activeFilterCount > 0 ? COLORS.primary : COLORS.border }]}
+          onPress={() => setFilterSheetOpen(true)}
         >
-          <Text style={[styles.chipText, savedOnly && styles.chipTextActive]}>❤️ Saved</Text>
+          <Text style={[styles.chipText, activeFilterCount > 0 && { color: COLORS.primary }]}>
+            ⚙️ {t.filterSort}{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          </Text>
         </TouchableOpacity>
-      </ScrollView>
+        {(superCatId || categoryId || activeFilterCount > 0 || query.trim()) ? (
+          <TouchableOpacity
+            onPress={() => {
+              setSuperCatId("");
+              setCategoryId("");
+              setUrgentOnly(false);
+              setSavedOnly(false);
+              setSortBy("rating");
+              setQuery("");
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "700", color: COLORS.primary }}>{t.resetFilters}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>
@@ -397,6 +382,92 @@ export function BrowseScreen({ onSelectProvider }: Props) {
         }}
       />
 
+      {/* District & GPS Modal */}
+      <Modal visible={locationSheetOpen} transparent animationType="slide" onRequestClose={() => setLocationSheetOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheetCard}>
+            <Text style={styles.sheetTitle}>📍 Select District &amp; Location</Text>
+            <TouchableOpacity
+              style={[styles.optionRow, { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primaryBorder }]}
+              onPress={() => {
+                setLocationSheetOpen(false);
+                setLocModalOpen(true);
+              }}
+            >
+              <Text style={{ fontWeight: "700", color: COLORS.primary }}>🛰️ Pin Exact GPS Location on Map</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.optionRow, districtId === "" && styles.optionRowActive]}
+              onPress={() => {
+                setDistrictId("");
+                setPreferredDistrictId("");
+                setLocationSheetOpen(false);
+              }}
+            >
+              <Text style={{ fontWeight: "700", color: COLORS.ink }}>{t.allDistricts}</Text>
+            </TouchableOpacity>
+            {districts.map((d) => (
+              <TouchableOpacity
+                key={d.id}
+                style={[styles.optionRow, districtId === d.id && styles.optionRowActive]}
+                onPress={() => {
+                  setDistrictId(d.id);
+                  setPreferredDistrictId(d.id);
+                  setLocationSheetOpen(false);
+                }}
+              >
+                <Text style={{ fontWeight: "700", color: districtId === d.id ? COLORS.primary : COLORS.ink }}>{d.name}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity style={styles.sheetClose} onPress={() => setLocationSheetOpen(false)}>
+              <Text style={{ fontWeight: "700", color: COLORS.muted }}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Filter & Sort Modal */}
+      <Modal visible={filterSheetOpen} transparent animationType="slide" onRequestClose={() => setFilterSheetOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheetCard}>
+            <Text style={styles.sheetTitle}>⚙️ {t.filterSort}</Text>
+            {(
+              [
+                { key: "rating", label: "★ Top Rated" },
+                { key: "price_asc", label: "₹ Price: Low → High" },
+                { key: "price_desc", label: "₹ Price: High → Low" },
+                { key: "reviews", label: "💬 Most Reviewed" },
+              ] as const
+            ).map((s) => (
+              <TouchableOpacity
+                key={s.key}
+                style={[styles.optionRow, sortBy === s.key && styles.optionRowActive]}
+                onPress={() => setSortBy(s.key)}
+              >
+                <Text style={{ fontWeight: "700", color: sortBy === s.key ? COLORS.primary : COLORS.ink }}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[styles.optionRow, { flex: 1 }, urgentOnly && styles.optionRowActive]}
+                onPress={() => setUrgentOnly((v) => !v)}
+              >
+                <Text style={{ fontWeight: "700", color: urgentOnly ? COLORS.primary : COLORS.ink }}>🚨 {t.urgent247}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.optionRow, { flex: 1 }, savedOnly && styles.optionRowActive]}
+                onPress={() => setSavedOnly((v) => !v)}
+              >
+                <Text style={{ fontWeight: "700", color: savedOnly ? COLORS.primary : COLORS.ink }}>❤️ {t.savedOnly}</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={[styles.searchBtn, { paddingVertical: 12, alignItems: "center", marginTop: 8 }]} onPress={() => setFilterSheetOpen(false)}>
+              <Text style={styles.searchBtnText}>Apply Filters</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <FlatList
         data={savedOnly ? providers.filter((p) => favoriteIds[p.id]) : providers}
         keyExtractor={(item) => item.id}
@@ -406,26 +477,52 @@ export function BrowseScreen({ onSelectProvider }: Props) {
         onEndReachedThreshold={0.4}
         ListHeaderComponent={headerContent}
         ListFooterComponent={
-          loadingMore ? <ActivityIndicator size="small" color="#2563eb" style={{ marginVertical: 14 }} /> : undefined
+          loadingMore ? <SkeletonList count={1} /> : undefined
         }
         contentContainerStyle={{ paddingBottom: 24 }}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 28 }} />
+            <SkeletonList count={4} />
           ) : (
             <View style={styles.emptyCard}>
               <Text style={styles.empty}>No approved providers found for this filter.</Text>
+              <TouchableOpacity
+                style={[styles.searchBtn, { paddingVertical: 10, paddingHorizontal: 16, marginTop: 10, alignSelf: "center" }]}
+                onPress={() => {
+                  setSuperCatId("");
+                  setCategoryId("");
+                  setUrgentOnly(false);
+                  setSavedOnly(false);
+                  setDistrictId("");
+                  setQuery("");
+                }}
+              >
+                <Text style={styles.searchBtnText}>{t.resetFilters}</Text>
+              </TouchableOpacity>
             </View>
           )
         }
         renderItem={({ item, index }) => {
             const avTone = TONES[index % TONES.length];
+            const minPrice = item.services.length > 0 ? Math.min(...item.services.map((s) => s.price)) : null;
+            const workPhoto = item.credentials?.find((c) => c.documentUrl)?.documentUrl;
+            const distKm =
+              userLocation && item.showLocation && item.lat != null && item.lng != null
+                ? haversineKm(userLocation.lat, userLocation.lng, item.lat, item.lng)
+                : null;
             return (
             <TouchableOpacity style={styles.card} onPress={() => onSelectProvider(item)} activeOpacity={0.85}>
               <View style={styles.cardTop}>
-                <View style={[styles.avatar, { backgroundColor: avTone.bg, borderColor: avTone.border, borderWidth: 1 }]}>
-                  <Text style={[styles.avatarText, { color: avTone.text }]}>{item.displayName.slice(0, 1).toUpperCase()}</Text>
-                </View>
+                {workPhoto ? (
+                  <Image
+                    source={{ uri: workPhoto.startsWith("http") ? workPhoto : `${API_FILES}${workPhoto}` }}
+                    style={{ width: 46, height: 46, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border }}
+                  />
+                ) : (
+                  <View style={[styles.avatar, { backgroundColor: avTone.bg, borderColor: avTone.border, borderWidth: 1 }]}>
+                    <Text style={[styles.avatarText, { color: avTone.text }]}>{item.displayName.slice(0, 1).toUpperCase()}</Text>
+                  </View>
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cardTitle}>{item.displayName}</Text>
                   <Text style={styles.verifiedMeta}>
@@ -434,9 +531,9 @@ export function BrowseScreen({ onSelectProvider }: Props) {
                       : item.skillTier === "WORK_VERIFIED"
                         ? "✓ Work Verified"
                         : "✓ ID Verified"}
-                    {item.district ? ` · ${item.district.name}` : ""}
-                    {item.pincodeCode ? ` (${item.pincodeCode})` : ""}
-                    {item.isEmergencyReady ? " · 🚨 24×7" : ""}
+                    {` · ⭐ ${item.reliabilityScore ?? 100}%`}
+                    {typeof item.completedJobsCount === "number" ? ` · ${item.completedJobsCount} ${t.jobsDone}` : ""}
+                    {distKm !== null ? ` · ${distKm.toFixed(1)} km` : ""}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -452,10 +549,23 @@ export function BrowseScreen({ onSelectProvider }: Props) {
                 </View>
               </View>
 
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                {minPrice !== null && (
+                  <Text style={[styles.serviceTag, { backgroundColor: COLORS.primarySoft, color: COLORS.primary, fontWeight: "700" }]}>
+                    {t.startsAt} ₹{minPrice}
+                  </Text>
+                )}
+                {item.nextAvailableLabel ? (
+                  <Text style={[styles.serviceTag, { backgroundColor: COLORS.successSoft, color: COLORS.success, fontWeight: "700" }]}>
+                    {item.nextAvailableLabel}
+                  </Text>
+                ) : null}
+              </View>
+
               {item.bio ? <Text style={styles.bio} numberOfLines={2}>{item.bio}</Text> : null}
 
               <View style={styles.servicesWrap}>
-                {item.services.map((s) => (
+                {item.services.slice(0, 3).map((s) => (
                   <Text key={s.service.id} style={styles.serviceTag}>
                     {s.service.name} · ₹{s.price}
                   </Text>
@@ -504,6 +614,24 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   searchBtnText: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  gridWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  gridTile: {
+    width: "31.5%",
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    gap: 3,
+  },
+  gridIcon: { fontSize: 18 },
+  gridLabel: { fontSize: 11.5, fontWeight: "700" },
+  sheetBackdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.45)", justifyContent: "flex-end" },
+  sheetCard: { backgroundColor: "#ffffff", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 18, gap: 8 },
+  sheetTitle: { fontSize: 16, fontWeight: "800", color: COLORS.ink, marginBottom: 4 },
+  optionRow: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
+  optionRowActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
+  sheetClose: { alignItems: "center", paddingVertical: 10, marginTop: 4 },
   chipRow: { maxHeight: 42, marginBottom: 10 },
   chip: {
     paddingHorizontal: 14,
@@ -514,7 +642,7 @@ const styles = StyleSheet.create({
     height: 36,
     justifyContent: "center",
   },
-  chipActive: { backgroundColor: "#2563eb" },
+  chipActive: { backgroundColor: COLORS.primary },
   chipText: { fontSize: 13, color: "#334155", fontWeight: "600" },
   chipTextActive: { color: "#ffffff" },
   error: { color: "#dc2626", marginBottom: 8 },

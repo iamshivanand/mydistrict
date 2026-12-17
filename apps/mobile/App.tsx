@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, loadStoredToken, ProviderSummary } from "./src/api";
+import { LangProvider, useLang } from "./src/i18n";
 import { hasCompletedOnboarding, setCompletedOnboarding } from "./src/cache";
 import { SplashScreen } from "./src/components/SplashScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
@@ -21,6 +22,15 @@ type Tab = "browse" | "events" | "community" | "bookings" | "provider" | "jobs" 
 type LaunchPhase = "splash" | "onboarding" | "auth" | "main";
 
 export default function App() {
+  return (
+    <LangProvider>
+      <AppInner />
+    </LangProvider>
+  );
+}
+
+function AppInner() {
+  const { lang, toggleLang, t } = useLang();
   const [phase, setPhase] = useState<LaunchPhase>("splash");
   const [tab, setTab] = useState<Tab>("browse");
   const [selectedProvider, setSelectedProvider] = useState<ProviderSummary | null>(null);
@@ -34,8 +44,8 @@ export default function App() {
       return;
     }
     try {
-      const res = await api.get<{ user: { role: string } }>("/auth/me");
-      setIsProvider(res.user?.role === "PROVIDER");
+      const res = await api.get<{ user: { role: string; isTechnician?: boolean } }>("/auth/me");
+      setIsProvider(res.user?.role === "PROVIDER" || Boolean(res.user?.isTechnician));
     } catch {
       setIsProvider(false);
     }
@@ -69,14 +79,14 @@ export default function App() {
   }
 
   const tabs = [
-    { key: "browse" as const, label: "Explore", icon: "🔍" },
-    { key: "events" as const, label: "Events", icon: "🎟️" },
-    { key: "community" as const, label: "Community", icon: "📢" },
-    ...(loggedIn ? [{ key: "bookings" as const, label: "Bookings", icon: "📋" }] : []),
+    { key: "browse" as const, label: t.explore, icon: "🔍" },
+    { key: "events" as const, label: t.events, icon: "🎟️" },
+    { key: "community" as const, label: t.community, icon: "📢" },
+    ...(loggedIn ? [{ key: "bookings" as const, label: t.bookings, icon: "📋" }] : []),
     ...(loggedIn && isProvider
-      ? [{ key: "provider" as const, label: "Jobs", icon: "🛠️" }]
+      ? [{ key: "provider" as const, label: t.jobs, icon: "🛠️" }]
       : []),
-    { key: "account" as const, label: loggedIn ? "Account" : "Login", icon: "👤" },
+    { key: "account" as const, label: loggedIn ? t.account : t.signIn, icon: "👤" },
   ];
 
   if (phase === "splash") {
@@ -162,14 +172,24 @@ export default function App() {
               <Text style={styles.tagline}>Local Verified Services</Text>
             </View>
           </View>
-          <TouchableOpacity
-            onPress={() => switchTab("account")}
-            style={[styles.badge, loggedIn ? styles.badgeActive : styles.badgeGuest]}
-          >
-            <Text style={[styles.badgeText, loggedIn ? styles.badgeTextActive : styles.badgeTextGuest]}>
-              {loggedIn ? "✓ Signed In" : "Sign In"}
-            </Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <TouchableOpacity
+              onPress={toggleLang}
+              style={[styles.badge, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }]}
+            >
+              <Text style={[styles.badgeText, { color: COLORS.ink }]}>
+                {lang === "en" ? "हिं" : "EN"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => switchTab("account")}
+              style={[styles.badge, loggedIn ? styles.badgeActive : styles.badgeGuest]}
+            >
+              <Text style={[styles.badgeText, loggedIn ? styles.badgeTextActive : styles.badgeTextGuest]}>
+                {loggedIn ? t.signedIn : t.signIn}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.body}>

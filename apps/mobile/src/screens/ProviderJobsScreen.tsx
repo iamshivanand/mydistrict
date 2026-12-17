@@ -13,6 +13,7 @@ import {
 import { api, type SkillCredential } from "../api";
 import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { MobileItemizedQuoteBuilder, MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
+import { useLang } from "../i18n";
 import * as Location from "expo-location";
 import { COLORS } from "../theme";
 
@@ -89,6 +90,8 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [staffRole, setStaffRole] = useState("");
+  const { t } = useLang();
+  const [partnerTab, setPartnerTab] = useState<"jobs" | "wallet" | "services" | "growth">("jobs");
   const [customName, setCustomName] = useState("");
   const [customPrice, setCustomPrice] = useState("299");
   const [creditBalance, setCreditBalance] = useState(500);
@@ -362,6 +365,38 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
         <>
           {msg ? <Text style={styles.banner}>{msg}</Text> : null}
 
+          {!isTechMode ? (
+            <View style={{ flexDirection: "row", gap: 6, marginBottom: 10 }}>
+              {(
+                [
+                  { key: "jobs", label: `📋 ${t.tabJobs}` },
+                  { key: "wallet", label: `💳 ${t.tabWallet}` },
+                  { key: "services", label: `🛠️ ${t.tabServices}` },
+                  { key: "growth", label: `🪪 ${t.tabGrowth}` },
+                ] as const
+              ).map((tb) => {
+                const active = partnerTab === tb.key;
+                return (
+                  <TouchableOpacity
+                    key={tb.key}
+                    style={[
+                      styles.secondaryBtn,
+                      { flex: 1, paddingHorizontal: 6, alignItems: "center" },
+                      active && { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+                    ]}
+                    onPress={() => setPartnerTab(tb.key)}
+                  >
+                    <Text style={[styles.secondaryText, { fontSize: 11 }, active && { color: "#fff" }]} numberOfLines={1}>
+                      {tb.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {(!isTechMode && partnerTab === "wallet") ? (
+          <>
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <View>
@@ -390,6 +425,19 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             </View>
           </View>
 
+          <View style={[styles.card, { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }]}>
+            <View>
+              <Text style={{ fontWeight: "700", fontSize: 13.5 }}>💳 {t.creditWallet}: ₹{creditBalance}</Text>
+              <Text style={{ fontSize: 11.5, color: "#64748b" }}>⭐ {t.reliability}: {profile.reliabilityScore ?? 100}%</Text>
+            </View>
+            <TouchableOpacity style={styles.secondaryBtn} onPress={() => void topUpCredits()}>
+              <Text style={styles.secondaryText}>{t.topUpCredits}</Text>
+            </TouchableOpacity>
+          </View>
+          </>
+          ) : null}
+
+      {(!isTechMode && partnerTab === "growth") ? (
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>
           🪪 My Skill Card ({profile.skillTier === "CERTIFIED_PRO" ? "Certified Pro" : profile.skillTier === "WORK_VERIFIED" ? "Work Verified" : "ID Verified"})
@@ -431,7 +479,10 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
           </Text>
         ))}
       </View>
+      ) : null}
 
+      {(!isTechMode && partnerTab === "services") ? (
+      <>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>➕ Create Custom Service</Text>
         <TextInput
@@ -516,24 +567,19 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
           </View>
         ))}
       </View>
+      </>
+      ) : null}
 
+      {(isTechMode || partnerTab === "jobs") ? (
       <Text style={[styles.sectionTitle, { marginLeft: 4, marginBottom: 8 }]}>
         {isTechMode ? "🔧 Technician Assigned Jobs" : `Assigned Jobs (${jobsTotal || jobs.length})`}
       </Text>
-      {!isTechMode ? (
-        <View style={[styles.card, { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }]}>
-          <View>
-            <Text style={{ fontWeight: "700", fontSize: 13.5 }}>💳 Credit Wallet: ₹{creditBalance}</Text>
-            <Text style={{ fontSize: 11.5, color: "#64748b" }}>⭐ Reliability: {profile.reliabilityScore ?? 100}%</Text>
-          </View>
-          <TouchableOpacity style={styles.secondaryBtn} onPress={() => void topUpCredits()}>
-            <Text style={styles.secondaryText}>+ Top Up ₹500</Text>
-          </TouchableOpacity>
-        </View>
       ) : null}
         </>
       }
-      renderItem={({ item: j }) => (
+      renderItem={({ item: j }) => {
+        if (!isTechMode && partnerTab !== "jobs") return null;
+        return (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.jobTitle}>{j.service?.name} · ₹{j.priceFinal ?? j.priceQuoted}</Text>
@@ -688,7 +734,8 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             );
           })() : null}
         </View>
-      )}
+        );
+      }}
       ListFooterComponent={
         loadingMore ? (
           <View style={{ paddingVertical: 14 }}>

@@ -2,10 +2,12 @@
 import { useMemo, useState } from "react";
 import { MapView } from "./MapView";
 import { ServiceBookingCustomizer, type ServiceSpecs } from "./ServiceSpecificUI";
+import { useWebLang } from "../../lib/i18n";
 
 export interface WizardServiceItem {
   serviceId: string;
   price: number;
+  durationMin?: number;
   service: {
     id: string;
     name: string;
@@ -82,10 +84,19 @@ const STEPS = [
 ] as const;
 
 export function BookingWizard(props: Props) {
+  const { ui } = useWebLang();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [addOnsOpen, setAddOnsOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [stepErr, setStepErr] = useState("");
+
+  const steps = [
+    { num: 1 as const, label: ui.stepService },
+    { num: 2 as const, label: ui.stepSpecs },
+    { num: 3 as const, label: ui.stepSlot },
+    { num: 4 as const, label: ui.stepPay },
+  ];
 
   const groupedServices = useMemo(() => {
     const map = new Map<string, { catName: string; items: WizardServiceItem[] }>();
@@ -101,8 +112,11 @@ export function BookingWizard(props: Props) {
   const addOnTotal = props.subServices
     .filter((sub) => props.selectedAddOnIds.includes(sub.id))
     .reduce((sum, sub) => sum + sub.price, 0);
-  const baseEstRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || chosen?.price || 0;
-  const estTotal = Math.max(0, baseEstRaw + addOnTotal - (props.couponInfo?.discountAmount ?? 0));
+  const basePrice = chosen?.price ?? 0;
+  const baseEstRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || basePrice;
+  const customDelta = Math.max(0, baseEstRaw - basePrice);
+  const discount = props.couponInfo?.discountAmount ?? 0;
+  const estTotal = Math.max(0, baseEstRaw + addOnTotal - discount);
   const selectedSlotLabel = props.slots.find((s) => s.iso === props.form.scheduledAt)?.label ?? "";
 
   function handleNext() {
@@ -131,33 +145,69 @@ export function BookingWizard(props: Props) {
         {chosen && <span className="pill pill-blue" style={{ fontSize: 12 }}>Est. ₹{estTotal}</span>}
       </div>
 
-      {/* 4-Stage Stepper */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
-        {STEPS.map((st) => {
+      {/* Connected 4-Stage Stepper */}
+      <div style={{ display: "flex", alignItems: "center" }}>
+        {steps.map((st, idx) => {
           const done = step > st.num;
           const active = step === st.num;
           return (
-            <button
-              key={st.num}
-              type="button"
-              disabled={st.num > step}
-              onClick={() => {
-                setStepErr("");
-                setStep(st.num);
-              }}
-              style={{
-                padding: "7px 6px",
-                borderRadius: 10,
-                fontSize: 11.5,
-                fontWeight: 700,
-                cursor: st.num <= step ? "pointer" : "default",
-                border: active ? "1.5px solid #2563eb" : done ? "1px solid #bbf7d0" : "1px solid var(--border)",
-                background: active ? "#eff6ff" : done ? "#f0fdf4" : "#f8fafc",
-                color: active ? "#1d4ed8" : done ? "#15803d" : "#64748b",
-              }}
-            >
-              {done ? "✓ " : `${st.num}. `}{st.label}
-            </button>
+            <div key={st.num} style={{ flex: 1, display: "flex", alignItems: "center" }}>
+              <button
+                type="button"
+                disabled={st.num > step}
+                onClick={() => {
+                  setStepErr("");
+                  setStep(st.num);
+                }}
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 3,
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  cursor: st.num <= step ? "pointer" : "default",
+                }}
+              >
+                <span
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    background: done ? "var(--success)" : active ? "var(--primary)" : "var(--border)",
+                    color: done || active ? "#ffffff" : "var(--ink-2)",
+                  }}
+                >
+                  {done ? "✓" : st.num}
+                </span>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: done ? "var(--success)" : active ? "var(--primary)" : "var(--muted)",
+                  }}
+                >
+                  {st.label}
+                </span>
+              </button>
+              {idx < steps.length - 1 && (
+                <div
+                  style={{
+                    height: 2,
+                    width: 18,
+                    marginBottom: 14,
+                    background: done ? "var(--success)" : "var(--border)",
+                  }}
+                />
+              )}
+            </div>
           );
         })}
       </div>
@@ -175,25 +225,46 @@ export function BookingWizard(props: Props) {
         {/* STAGE 1 */}
         {step === 1 && (
           <div style={{ display: "grid", gap: 10 }}>
-            <div>
-              <label className="field-label">1. Choose Service</label>
-              <select
-                className="select"
-                required
-                value={props.form.serviceId}
-                onChange={(e) => props.onChangeForm({ ...props.form, serviceId: e.target.value })}
-              >
-                <option value="">Choose service</option>
-                {groupedServices.map((grp) => (
-                  <optgroup key={grp.catName} label={grp.catName}>
-                    {grp.items.map((s) => (
-                      <option key={s.serviceId} value={s.serviceId}>
-                        {s.service.isCustom ? "✨ " : ""}{s.service.name} — ₹{s.price}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+            <label className="field-label" style={{ margin: 0 }}>1. Choose Service</label>
+            <div style={{ display: "grid", gap: 8, maxHeight: 240, overflowY: "auto" }}>
+              {groupedServices.map((grp) => (
+                <div key={grp.catName} style={{ display: "grid", gap: 6 }}>
+                  {groupedServices.length > 1 && (
+                    <div style={{ fontSize: 11.5, fontWeight: 800, color: "var(--muted)" }}>{grp.catName}</div>
+                  )}
+                  {grp.items.map((s) => {
+                    const active = props.form.serviceId === s.serviceId;
+                    return (
+                      <button
+                        key={s.serviceId}
+                        type="button"
+                        onClick={() => props.onChangeForm({ ...props.form, serviceId: s.serviceId })}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: "10px 12px",
+                          borderRadius: 10,
+                          textAlign: "left",
+                          cursor: "pointer",
+                          border: active ? "1.5px solid var(--primary)" : "1px solid var(--border)",
+                          background: active ? "var(--primary-soft)" : "#ffffff",
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, color: active ? "var(--primary-dark)" : "var(--ink)" }}>
+                            {active ? "● " : "○ "}{s.service.isCustom ? "✨ " : ""}{s.service.name}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                            ⏱ ~{s.durationMin ?? 60} min · {grp.catName}
+                          </div>
+                        </div>
+                        <strong style={{ color: active ? "var(--primary)" : "var(--ink)", fontSize: 14 }}>₹{s.price}</strong>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
 
             {props.subServices.length > 0 && (
@@ -204,7 +275,7 @@ export function BookingWizard(props: Props) {
                   style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5 }}
                 >
                   <span>🧾 Optional Add-Ons ({props.subServices.length})</span>
-                  <span style={{ color: "#2563eb" }}>
+                  <span style={{ color: "var(--primary)" }}>
                     {props.selectedAddOnIds.length > 0 ? `${props.selectedAddOnIds.length} added (+₹${addOnTotal}) · ` : ""}
                     {addOnsOpen ? "▲" : "▼"}
                   </span>
@@ -216,13 +287,13 @@ export function BookingWizard(props: Props) {
                       return (
                         <label
                           key={sub.id}
-                          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 10px", borderRadius: 8, background: checked ? "#eff6ff" : "#ffffff", border: checked ? "1.5px solid #2563eb" : "1px solid var(--border)", cursor: "pointer", fontSize: 12.5 }}
+                          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 10px", borderRadius: 8, background: checked ? "var(--primary-soft)" : "#ffffff", border: checked ? "1.5px solid var(--primary)" : "1px solid var(--border)", cursor: "pointer", fontSize: 12.5 }}
                         >
                           <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
                             <input type="checkbox" checked={checked} onChange={() => props.onToggleAddOn(sub.id)} />
                             <strong>{sub.name}</strong>
                           </span>
-                          <strong style={{ color: "#2563eb" }}>+₹{sub.price}</strong>
+                          <strong style={{ color: "var(--primary)" }}>+₹{sub.price}</strong>
                         </label>
                       );
                     })}
@@ -469,6 +540,28 @@ export function BookingWizard(props: Props) {
 
         {stepErr && <div className="alert alert-err">{stepErr}</div>}
 
+        {chosen && (
+          <div style={{ padding: "8px 10px", borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)", fontSize: 12 }}>
+            <button
+              type="button"
+              onClick={() => setBreakdownOpen((v) => !v)}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontWeight: 700, color: "var(--ink-2)" }}
+            >
+              <span>🧾 {ui.priceBreakdown}: ₹{estTotal}</span>
+              <span style={{ color: "var(--primary)" }}>{breakdownOpen ? "Hide ▲" : "Details ▼"}</span>
+            </button>
+            {breakdownOpen && (
+              <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)", display: "grid", gap: 3 }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.baseService}</span><strong>₹{basePrice}</strong></div>
+                {customDelta > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.customizations}</span><strong>+₹{customDelta}</strong></div>}
+                {addOnTotal > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.addOns}</span><strong>+₹{addOnTotal}</strong></div>}
+                {discount > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--success)" }}><span>{ui.couponDiscount}</span><strong>-₹{discount}</strong></div>}
+                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, color: "var(--primary)" }}><span>{ui.finalEstimate}</span><span>₹{estTotal}</span></div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div style={{ display: "flex", gap: 8 }}>
           {step > 1 && (
             <button
@@ -479,7 +572,7 @@ export function BookingWizard(props: Props) {
                 setStep((step - 1) as 1 | 2 | 3 | 4);
               }}
             >
-              ← Back
+              {ui.backBtn}
             </button>
           )}
           {step < 4 ? (
@@ -493,11 +586,11 @@ export function BookingWizard(props: Props) {
                 handleNext();
               }}
             >
-              Continue · Est. ₹{estTotal} →
+              {ui.continueBtn} · Est. ₹{estTotal} →
             </button>
           ) : (
             <button key="wizard-submit" type="submit" className="btn" style={{ flex: 1 }} disabled={!props.slotInfo.available}>
-              Confirm Booking · ₹{estTotal}
+              {ui.confirmBooking} · ₹{estTotal}
             </button>
           )}
         </div>

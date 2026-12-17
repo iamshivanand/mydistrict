@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import type { ProviderServiceItem } from "../api";
 import { ServiceCustomizer } from "./ServiceCustomizer";
+import { useLang } from "../i18n";
 import { COLORS } from "../theme";
 
 interface SlotItem {
@@ -76,9 +77,25 @@ const STEPS = [
 ] as const;
 
 export function BookingStepper(props: Props) {
+  const { t } = useLang();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [addOnsOpen, setAddOnsOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [stepErr, setStepErr] = useState("");
+
+  const steps = [
+    { num: 1 as const, label: t.stepService },
+    { num: 2 as const, label: t.stepSpecs },
+    { num: 3 as const, label: t.stepSlot },
+    { num: 4 as const, label: t.stepPay },
+  ];
+
+  const basePrice = props.activeService?.price ?? 0;
+  const estDetailsRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || basePrice;
+  const customDelta = Math.max(0, estDetailsRaw - basePrice);
+  const addOnTotal = (props.activeService?.subServices ?? [])
+    .filter((sub) => props.selectedAddOns[sub.name])
+    .reduce((sum, sub) => sum + sub.price, 0);
 
   const groupedServices = useMemo(() => {
     const map = new Map<string, { title: string; items: ProviderServiceItem[] }>();
@@ -117,25 +134,34 @@ export function BookingStepper(props: Props) {
 
   return (
     <View style={styles.card}>
-      {/* Stepper Header */}
-      <View style={styles.stepRow}>
-        {STEPS.map((st) => {
+      {/* Connected 4-Step Progress Bar */}
+      <View style={styles.connectedBar}>
+        {steps.map((st, idx) => {
           const done = step > st.num;
           const active = step === st.num;
           return (
-            <TouchableOpacity
-              key={st.num}
-              disabled={st.num > step}
-              onPress={() => {
-                setStepErr("");
-                setStep(st.num);
-              }}
-              style={[styles.stepPill, active && styles.stepPillActive, done && styles.stepPillDone]}
-            >
-              <Text style={[styles.stepText, (active || done) && styles.stepTextActive]} numberOfLines={1}>
-                {done ? "✓ " : `${st.num}. `}{st.label}
-              </Text>
-            </TouchableOpacity>
+            <View key={st.num} style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+              <TouchableOpacity
+                disabled={st.num > step}
+                onPress={() => {
+                  setStepErr("");
+                  setStep(st.num);
+                }}
+                style={{ alignItems: "center", flex: 1 }}
+              >
+                <View style={[styles.nodeCircle, active && styles.nodeActive, done && styles.nodeDone]}>
+                  <Text style={[styles.nodeNum, (active || done) && { color: "#fff" }]}>
+                    {done ? "✓" : st.num}
+                  </Text>
+                </View>
+                <Text style={[styles.nodeLabel, active && { color: COLORS.primary }, done && { color: COLORS.success }]} numberOfLines={1}>
+                  {st.label}
+                </Text>
+              </TouchableOpacity>
+              {idx < steps.length - 1 && (
+                <View style={[styles.connector, done && { backgroundColor: COLORS.success }]} />
+              )}
+            </View>
           );
         })}
       </View>
@@ -155,9 +181,14 @@ export function BookingStepper(props: Props) {
                     style={[styles.option, active && styles.optionActive]}
                     onPress={() => props.onSelectService(s.serviceId)}
                   >
-                    <Text style={[styles.optionText, active && styles.optionTextActive]}>
-                      {active ? "● " : "○ "}{s.service.name}
-                    </Text>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={[styles.optionText, active && styles.optionTextActive]}>
+                        {active ? "● " : "○ "}{s.service.name}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>
+                        ⏱ ~{s.durationMin ?? 60} min · {s.service.category?.name ?? "Verified Service"}
+                      </Text>
+                    </View>
                     <Text style={styles.priceText}>₹{s.price}</Text>
                   </TouchableOpacity>
                 );
@@ -392,6 +423,30 @@ export function BookingStepper(props: Props) {
       {stepErr ? <Text style={styles.errText}>{stepErr}</Text> : null}
       {props.msg ? <Text style={styles.errText}>{props.msg}</Text> : null}
 
+      {/* Tappable Price Breakdown */}
+      <View style={styles.breakdownWrap}>
+        <TouchableOpacity
+          style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+          onPress={() => setBreakdownOpen((v) => !v)}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.ink2 }}>
+            🧾 {t.priceBreakdown}: ₹{props.finalEstimate}
+          </Text>
+          <Text style={{ fontSize: 11.5, fontWeight: "700", color: COLORS.primary }}>
+            {breakdownOpen ? "Hide ▲" : "Details ▼"}
+          </Text>
+        </TouchableOpacity>
+        {breakdownOpen && (
+          <View style={{ marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: COLORS.border, gap: 3 }}>
+            <View style={styles.bRow}><Text style={styles.bLbl}>{t.baseService}</Text><Text style={styles.bVal}>₹{basePrice}</Text></View>
+            {customDelta > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.customizations}</Text><Text style={styles.bVal}>+₹{customDelta}</Text></View>}
+            {addOnTotal > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.addOns}</Text><Text style={styles.bVal}>+₹{addOnTotal}</Text></View>}
+            {props.couponDiscount > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.couponDiscount}</Text><Text style={[styles.bVal, { color: COLORS.success }]}>-₹{props.couponDiscount}</Text></View>}
+            <View style={styles.bRow}><Text style={[styles.bLbl, { fontWeight: "800", color: COLORS.ink }]}>{t.finalEstimate}</Text><Text style={[styles.bVal, { fontWeight: "800", color: COLORS.primary }]}>₹{props.finalEstimate}</Text></View>
+          </View>
+        )}
+      </View>
+
       {/* Bottom Sticky Action Row */}
       <View style={styles.footerRow}>
         {step > 1 ? (
@@ -402,13 +457,13 @@ export function BookingStepper(props: Props) {
               setStep((step - 1) as 1 | 2 | 3 | 4);
             }}
           >
-            <Text style={styles.backBtnText}>← Back</Text>
+            <Text style={styles.backBtnText}>{t.backBtn}</Text>
           </TouchableOpacity>
         ) : null}
 
         {step < 4 ? (
           <TouchableOpacity style={[styles.nextBtn, { flex: 1 }]} onPress={goNext}>
-            <Text style={styles.nextBtnText}>Continue · Est. ₹{props.finalEstimate} →</Text>
+            <Text style={styles.nextBtnText}>{t.continueBtn} · Est. ₹{props.finalEstimate} →</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
@@ -419,7 +474,7 @@ export function BookingStepper(props: Props) {
             {props.submitting ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.nextBtnText}>Confirm Booking · ₹{props.finalEstimate}</Text>
+              <Text style={styles.nextBtnText}>{t.confirmBooking} · ₹{props.finalEstimate}</Text>
             )}
           </TouchableOpacity>
         )}
@@ -439,6 +494,17 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   stepRow: { flexDirection: "row", gap: 6 },
+  connectedBar: { flexDirection: "row", alignItems: "center", paddingBottom: 4 },
+  nodeCircle: { width: 24, height: 24, borderRadius: 12, backgroundColor: COLORS.border, alignItems: "center", justifyContent: "center" },
+  nodeActive: { backgroundColor: COLORS.primary },
+  nodeDone: { backgroundColor: COLORS.success },
+  nodeNum: { fontSize: 11.5, fontWeight: "800", color: COLORS.ink2 },
+  nodeLabel: { fontSize: 11, fontWeight: "700", color: COLORS.muted, marginTop: 3 },
+  connector: { height: 2, width: 14, backgroundColor: COLORS.border, marginBottom: 14 },
+  breakdownWrap: { padding: 10, borderRadius: 10, backgroundColor: COLORS.bg, borderWidth: 1, borderColor: COLORS.border },
+  bRow: { flexDirection: "row", justifyContent: "space-between" },
+  bLbl: { fontSize: 12, color: COLORS.ink2 },
+  bVal: { fontSize: 12, fontWeight: "700", color: COLORS.ink },
   stepPill: {
     flex: 1,
     paddingVertical: 7,
