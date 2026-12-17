@@ -70,6 +70,7 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const [selectedSlotIso, setSelectedSlotIso] = useState<string>("");
   const [savedAddrs, setSavedAddrs] = useState<SavedAddr[]>([]);
   const [addressText, setAddressText] = useState<string>("");
+  const [landmark, setLandmark] = useState<string>("");
   const [pinLat, setPinLat] = useState<number | null>(null);
   const [pinLng, setPinLng] = useState<number | null>(null);
   const [locModalOpen, setLocModalOpen] = useState(false);
@@ -77,7 +78,6 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const [isUrgent, setIsUrgent] = useState(false);
   const [forFamily, setForFamily] = useState(false);
   const [recipientName, setRecipientName] = useState("");
-  const [recipientPhone, setRecipientPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
   const [serviceDetails, setServiceDetails] = useState<Record<string, unknown>>({});
@@ -242,8 +242,8 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
       setMsg("Please pick an available time slot.");
       return;
     }
-    if (!addressText.trim()) {
-      setMsg("Please enter your address.");
+    if (!addressText.trim() || !landmark.trim()) {
+      setMsg("Please enter both your address and nearest landmark.");
       return;
     }
 
@@ -262,13 +262,13 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
         serviceId,
         scheduledAt: selectedSlotIso,
         addressText: addressText.trim(),
+        landmark: landmark.trim(),
         ...(pinLat != null && pinLng != null ? { lat: pinLat, lng: pinLng } : {}),
         paymentMode,
         isUrgent,
         serviceDetails: mergedDetails,
         ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
         ...(forFamily && recipientName.trim() ? { recipientName: recipientName.trim() } : {}),
-        ...(forFamily && recipientPhone.trim() ? { recipientPhone: recipientPhone.trim() } : {}),
       });
       setMsg(`Booked! ID: ${res.booking.id}`);
       onBooked();
@@ -588,22 +588,26 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
         </View>
 
         {forFamily ? (
-          <>
+          <View style={{ marginBottom: 8 }}>
             <TextInput
               style={styles.input}
               value={recipientName}
               onChangeText={setRecipientName}
               placeholder="Family member name"
             />
-            <TextInput
-              style={styles.input}
-              value={recipientPhone}
-              onChangeText={setRecipientPhone}
-              placeholder="Family member phone (optional)"
-              keyboardType="phone-pad"
-            />
-          </>
+            <Text style={{ fontSize: 11.5, color: "#64748b" }}>
+              🔒 Phone numbers stay private — updates &amp; chat stay inside MyDistrict.
+            </Text>
+          </View>
         ) : null}
+
+        <Text style={styles.label}>Nearest Landmark (Required)</Text>
+        <TextInput
+          style={styles.input}
+          value={landmark}
+          onChangeText={setLandmark}
+          placeholder="e.g. Near Hanuman Mandir / Sector 4 Tank"
+        />
 
         <Text style={styles.label}>Promo Coupon</Text>
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>

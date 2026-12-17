@@ -284,7 +284,14 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                   {item.isUrgent ? " · 🚨 Urgent" : ""}
                   {item.recipientName ? ` · For: ${item.recipientName}` : ""}
                 </Text>
-                <Text style={styles.meta}>{item.addressText}</Text>
+                <Text style={styles.meta}>
+                  📍 {item.addressText}{item.landmark ? ` (Landmark: ${item.landmark})` : ""}
+                </Text>
+                {item.providerCheckedInAt ? (
+                  <Text style={{ fontSize: 12, color: "#15803d", fontWeight: "700", marginTop: 2 }}>
+                    🚗 Pro is On The Way!
+                  </Text>
+                ) : null}
                 {item.serviceDetails && Object.keys(item.serviceDetails).length > 0 ? (
                   <Text style={styles.meta}>
                     ⚙️{" "}

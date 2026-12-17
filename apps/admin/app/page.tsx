@@ -46,8 +46,21 @@ interface SupportKPIs {
   activeBookings: number;
 }
 
+interface SystemReadiness {
+  database: string;
+  smsOtp: string;
+  payments: string;
+  push: string;
+  storage: string;
+  realtime: string;
+  contactPrivacy: { mode: string; whatsappDirectReply: boolean; chatContactFilter: boolean };
+  flaggedConsumersCount: number;
+  autoPausedProvidersCount: number;
+}
+
 export default function Dashboard() {
   const [kpis, setKpis] = useState<KPIs | null>(null);
+  const [readiness, setReadiness] = useState<SystemReadiness | null>(null);
   const [onboardingKpis, setOnboardingKpis] = useState<OnboardingKPIs | null>(null);
   const [eventKpis, setEventKpis] = useState<EventKPIs | null>(null);
   const [supportKpis, setSupportKpis] = useState<SupportKPIs | null>(null);
@@ -87,9 +100,14 @@ export default function Dashboard() {
         .catch((e) => setErr(String(e)))
         .finally(() => setLoading(false));
     } else {
-      adminApi()
-        .get<{ kpis: KPIs }>("/admin/dashboard")
-        .then((d) => setKpis(d.kpis))
+      Promise.all([
+        adminApi().get<{ kpis: KPIs }>("/admin/dashboard"),
+        adminApi().get<{ readiness: SystemReadiness }>("/admin/system-readiness").catch(() => ({ readiness: null })),
+      ])
+        .then(([d, r]) => {
+          setKpis(d.kpis);
+          setReadiness(r.readiness ?? null);
+        })
         .catch((e) => setErr(String(e)))
         .finally(() => setLoading(false));
     }
@@ -242,6 +260,27 @@ export default function Dashboard() {
               <a href="/users" className="btn btn-ghost">👥 Manage Staff Roles</a>
             </div>
           </div>
+
+          {readiness && (
+            <div className="table-card" style={{ marginTop: 20 }}>
+              <div className="table-header">
+                <span className="table-title">🛡️ Production Readiness &amp; Trust/Privacy Guard</span>
+                <span className="badge badge-green">{readiness.contactPrivacy.mode}</span>
+              </div>
+              <div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, fontSize: 13 }}>
+                <div><strong>Database:</strong> {readiness.database}</div>
+                <div><strong>SMS OTP:</strong> {readiness.smsOtp}</div>
+                <div><strong>Payments:</strong> {readiness.payments}</div>
+                <div><strong>Push:</strong> {readiness.push}</div>
+                <div><strong>Object Storage:</strong> {readiness.storage}</div>
+                <div><strong>Realtime Bus:</strong> {readiness.realtime}</div>
+                <div><strong>Contact Filter:</strong> {readiness.contactPrivacy.chatContactFilter ? "Active (No Phone Sharing)" : "Off"}</div>
+                <div><strong>WA Direct Reply:</strong> {readiness.contactPrivacy.whatsappDirectReply ? "On" : "Disabled"}</div>
+                <div><strong>Flagged Consumers:</strong> {readiness.flaggedConsumersCount}</div>
+                <div><strong>Auto-Paused Pros:</strong> {readiness.autoPausedProvidersCount}</div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

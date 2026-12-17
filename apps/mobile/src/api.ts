@@ -118,6 +118,7 @@ export interface ProviderSummary {
   skillTier?: string;
   skillHeadline?: string | null;
   experienceYears?: number;
+  reliabilityScore?: number;
   isEmergencyReady?: boolean;
   pincodeCode?: string | null;
   credentials?: SkillCredential[];
@@ -140,6 +141,9 @@ export interface BookingItem {
   priceQuoted: number;
   scheduledAt: string;
   addressText: string;
+  landmark?: string | null;
+  providerCheckedInAt?: string | null;
+  tokenAmount?: number;
   acceptDeadlineAt?: string | null;
   reassignedCount?: number;
   serviceDetails?: Record<string, unknown> | null;

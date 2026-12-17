@@ -138,7 +138,7 @@ export default async function subscriptionRoutes(app: FastifyInstance) {
       where,
       include: {
         plan: true,
-        consumer: { select: { id: true, name: true, phone: true } },
+        consumer: { select: { id: true, name: true } },
         provider: {
           select: {
             id: true,

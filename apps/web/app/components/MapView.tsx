@@ -14,11 +14,12 @@ interface LeafletLike {
   map: (el: HTMLElement, opts?: Record<string, unknown>) => {
     setView: (c: [number, number], z: number) => void;
     fitBounds: (b: unknown, opts?: Record<string, unknown>) => void;
+    on: (ev: string, cb: (e: { latlng: { lat: number; lng: number } }) => void) => void;
     remove: () => void;
   };
   tileLayer: (url: string, opts?: Record<string, unknown>) => { addTo: (m: unknown) => void };
   circleMarker: (c: [number, number], opts?: Record<string, unknown>) => {
-    addTo: (m: unknown) => { bindPopup: (html: string) => void };
+    addTo: (m: unknown) => { bindPopup: (html: string) => void; setLatLng: (c: [number, number]) => void };
   };
   latLngBounds: (pts: [number, number][]) => unknown;
 }
@@ -61,11 +62,13 @@ export function MapView({
   center = [28.367, 79.4304],
   zoom = 12,
   height = 300,
+  onPickLocation,
 }: {
   markers: MapMarker[];
   center?: [number, number];
   zoom?: number;
   height?: number;
+  onPickLocation?: (lat: number, lng: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -107,6 +110,27 @@ export function MapView({
         if (markers.length > 1) {
           const bounds = L.latLngBounds(markers.map((m) => [m.lat, m.lng]));
           mapInstance.fitBounds(bounds, { padding: [30, 30] });
+        }
+
+        if (onPickLocation) {
+          let pickPin: { setLatLng: (c: [number, number]) => void } | null = null;
+          mapInstance.on("click", (e) => {
+            const lat = Number(e.latlng.lat.toFixed(6));
+            const lng = Number(e.latlng.lng.toFixed(6));
+            if (pickPin) {
+              pickPin.setLatLng([lat, lng]);
+            } else if (mapInstance) {
+              pickPin = L.circleMarker([lat, lng], {
+                radius: 9,
+                fillColor: "#16a34a",
+                color: "#ffffff",
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.95,
+              }).addTo(mapInstance);
+            }
+            onPickLocation(lat, lng);
+          });
         }
       })
       .catch(() => {});

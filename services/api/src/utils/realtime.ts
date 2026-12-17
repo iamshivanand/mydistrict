@@ -32,3 +32,7 @@ export function subscribeUser(userId: string, listener: (payload: RealtimePayloa
     bus.off(channel, listener);
   };
 }
+
+export function getRealtimeMode(): "REDIS_PUBSUB" | "IN_MEMORY_SSE" {
+  return process.env.REDIS_URL ? "REDIS_PUBSUB" : "IN_MEMORY_SSE";
+}

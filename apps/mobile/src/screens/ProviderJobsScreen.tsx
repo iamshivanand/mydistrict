@@ -37,6 +37,8 @@ interface ProviderProfile {
   displayName: string;
   verificationStatus: string;
   isAvailable?: boolean;
+  creditBalance?: number;
+  reliabilityScore?: number;
   avgRating?: number;
   skillCardNumber?: string | null;
   skillTier?: string;
@@ -55,14 +57,16 @@ interface ProviderJob {
   priceQuoted: number;
   priceFinal?: number | null;
   assignedStaffName?: string | null;
+  providerCheckedInAt?: string | null;
   scheduledAt: string;
   addressText: string;
+  landmark?: string | null;
   lat?: number | null;
   lng?: number | null;
   completionPhotoUrls?: string[];
   completionProof?: Record<string, unknown> | null;
   service: { name: string; category?: { slug?: string; name?: string; uiConfig?: Record<string, unknown> | null } | null };
-  consumer?: { name?: string | null; phone: string };
+  consumer?: { name?: string | null };
 }
 
 export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () => void }) {
@@ -87,6 +91,8 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const [staffRole, setStaffRole] = useState("");
   const [customName, setCustomName] = useState("");
   const [customPrice, setCustomPrice] = useState("299");
+  const [creditBalance, setCreditBalance] = useState(500);
+  const [isTechMode, setIsTechMode] = useState(false);
 
   async function createCustomService() {
     if (!customName.trim()) return;
@@ -106,20 +112,51 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   async function loadAll() {
     setLoading(true);
     try {
-      const [pRes, bRes] = await Promise.all([
-        api.get<{ profile: ProviderProfile | null }>("/providers/me/status"),
-        api.get<{ bookings: ProviderJob[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/bookings/mine?as=provider&page=1&limit=15"),
+      const [pRes, bRes, cRes, meRes] = await Promise.all([
+        api.get<{ profile: ProviderProfile | null }>("/providers/me/status").catch(() => ({ profile: null })),
+        api.get<{ bookings: ProviderJob[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/bookings/mine?as=provider&page=1&limit=15").catch(() => ({ bookings: [], pagination: undefined })),
+        api.get<{ creditBalance: number }>("/providers/me/credits").catch(() => ({ creditBalance: 500 })),
+        api.get<{ user?: { isTechnician?: boolean } }>("/auth/me").catch(() => ({ user: undefined })),
       ]);
       setProfile(pRes.profile);
-      const rows = bRes.bookings ?? [];
-      setJobs(rows);
-      setJobsPage(bRes.pagination?.page ?? 1);
-      setJobsHasMore(bRes.pagination?.hasMore ?? false);
-      setJobsTotal(bRes.pagination?.total ?? rows.length);
+      setCreditBalance(cRes.creditBalance ?? pRes.profile?.creditBalance ?? 500);
+      if (!pRes.profile && meRes.user?.isTechnician) {
+        setIsTechMode(true);
+        const tRes = await api.get<{ bookings: ProviderJob[] }>("/bookings/mine?as=technician&page=1&limit=15");
+        setJobs(tRes.bookings ?? []);
+        setJobsTotal((tRes.bookings ?? []).length);
+      } else {
+        setIsTechMode(false);
+        const rows = bRes.bookings ?? [];
+        setJobs(rows);
+        setJobsPage(bRes.pagination?.page ?? 1);
+        setJobsHasMore(bRes.pagination?.hasMore ?? false);
+        setJobsTotal(bRes.pagination?.total ?? rows.length);
+      }
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function topUpCredits() {
+    try {
+      const res = await api.post<{ creditBalance: number }>("/providers/me/credits/topup", { amount: 500 });
+      setCreditBalance(res.creditBalance);
+      setMsg("✓ Added ₹500 to your credit wallet!");
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  async function checkInJob(bookingId: string) {
+    try {
+      await api.post(`/bookings/${bookingId}/check-in`, {});
+      setMsg("✓ Checked in! Customer notified.");
+      loadAll();
+    } catch (e) {
+      setMsg((e as Error).message);
     }
   }
 
@@ -262,9 +299,9 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
       `MyDistrict Job Assignment`,
       `Service: ${j.service?.name ?? "Service"} (₹${j.priceFinal ?? j.priceQuoted})`,
       j.assignedStaffName ? `Assigned Technician: ${j.assignedStaffName}` : "",
-      `Customer: ${j.consumer?.name || "Customer"} (${j.consumer?.phone ?? "—"})`,
+      `Customer: ${j.consumer?.name || "Customer"}`,
       `Scheduled: ${new Date(j.scheduledAt).toLocaleString()}`,
-      `Address: ${j.addressText}${mapUrl}`,
+      `Address: ${j.addressText}${j.landmark ? ` (${j.landmark})` : ""}${mapUrl}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -481,8 +518,19 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
       </View>
 
       <Text style={[styles.sectionTitle, { marginLeft: 4, marginBottom: 8 }]}>
-        Assigned Jobs ({jobsTotal || jobs.length})
+        {isTechMode ? "🔧 Technician Assigned Jobs" : `Assigned Jobs (${jobsTotal || jobs.length})`}
       </Text>
+      {!isTechMode ? (
+        <View style={[styles.card, { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }]}>
+          <View>
+            <Text style={{ fontWeight: "700", fontSize: 13.5 }}>💳 Credit Wallet: ₹{creditBalance}</Text>
+            <Text style={{ fontSize: 11.5, color: "#64748b" }}>⭐ Reliability: {profile.reliabilityScore ?? 100}%</Text>
+          </View>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => void topUpCredits()}>
+            <Text style={styles.secondaryText}>+ Top Up ₹500</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
         </>
       }
       renderItem={({ item: j }) => (
@@ -492,9 +540,11 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             <Text style={styles.pill}>{j.status}</Text>
           </View>
           <Text style={styles.sub}>
-            {j.consumer?.name || "Customer"} ({j.consumer?.phone ?? "—"})
+            Customer: {j.consumer?.name || "Customer"} (🔒 Phone private)
           </Text>
-          <Text style={styles.sub}>{j.addressText}</Text>
+          <Text style={styles.sub}>
+            📍 {j.addressText}{j.landmark ? ` (Landmark: ${j.landmark})` : ""}
+          </Text>
           {j.lat != null && j.lng != null ? (
             <TouchableOpacity
               onPress={() => void Linking.openURL(`https://maps.google.com/?q=${j.lat},${j.lng}`)}
@@ -537,6 +587,14 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
                 >
                   <Text style={styles.secondaryText}>📤 Share Job with Technician</Text>
                 </TouchableOpacity>
+                {j.status === "CONFIRMED" && !j.providerCheckedInAt ? (
+                  <TouchableOpacity
+                    style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
+                    onPress={() => void checkInJob(j.id)}
+                  >
+                    <Text style={styles.secondaryText}>🚗 On My Way</Text>
+                  </TouchableOpacity>
+                ) : null}
                 {["CONFIRMED", "IN_PROGRESS"].includes(j.status) ? (
                   <TouchableOpacity
                     style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}

@@ -49,6 +49,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
       lng?: number;
       subServices?: { id: string; name: string; price: number; unit: string; description?: string | null }[];
       staff?: { id: string; name: string; roleTitle?: string | null; onLeave: boolean }[];
+      reliabilityScore?: number;
       services: {
         serviceId: string;
         service: {
@@ -60,6 +61,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
         price: number;
       }[];
     };
+    areaAvailableProsCount?: number;
     reviews: {
       id?: string;
       rating: number;
@@ -88,10 +90,12 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
     serviceId: "",
     scheduledAt: "",
     addressText: "",
+    landmark: "",
+    lat: undefined as number | undefined,
+    lng: undefined as number | undefined,
     paymentMode: "OFFLINE" as "ONLINE" | "OFFLINE",
     isUrgent: false,
     recipientName: "",
-    recipientPhone: "",
   });
   const [serviceDetails, setServiceDetails] = useState<ServiceSpecs>({});
   const [bookingPhotos, setBookingPhotos] = useState<File[]>([]);
@@ -266,13 +270,14 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
         serviceId: form.serviceId,
         scheduledAt: form.scheduledAt,
         addressText: form.addressText,
+        ...(form.landmark.trim() ? { landmark: form.landmark.trim() } : {}),
+        ...(typeof form.lat === "number" && typeof form.lng === "number" ? { lat: form.lat, lng: form.lng } : {}),
         paymentMode: form.paymentMode,
         isUrgent: form.isUrgent,
         serviceDetails: mergedDetails,
         ...(couponInfo ? { couponCode: couponInfo.code } : {}),
         ...(useWallet ? { useWallet: true } : {}),
         ...(forFamily && form.recipientName.trim() ? { recipientName: form.recipientName.trim() } : {}),
-        ...(forFamily && form.recipientPhone.trim() ? { recipientPhone: form.recipientPhone.trim() } : {}),
       });
       if (bookingPhotos.length > 0 && res.booking?.id) {
         const fd = new FormData();
@@ -309,6 +314,10 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
             <p style={{ color: "#475569", marginTop: 10 }}>{data.provider.bio}</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <span className="pill pill-green">✓ KYC Verified</span>
+              <span className="pill pill-blue">⭐ {data.provider.reliabilityScore ?? 100}% Reliability</span>
+              {typeof data.areaAvailableProsCount === "number" && (
+                <span className="pill pill-green">✓ {data.areaAvailableProsCount} verified pros available in district</span>
+              )}
               <span className={`pill ${data.provider.isAvailable === false ? "pill-yellow" : "pill-blue"}`}>
                 {data.provider.isAvailable === false ? "Bookings Paused" : "Accepting Bookings"}
               </span>
@@ -538,10 +547,54 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
               <input
                 className="input"
                 required
-                placeholder="House no, street, landmark"
+                placeholder="House no, street, mohalla"
                 value={form.addressText}
                 onChange={(e) => setForm({ ...form, addressText: e.target.value })}
               />
+            </div>
+
+            <div>
+              <label className="field-label">Nearest Landmark (Required for Mohalla Accuracy)</label>
+              <input
+                className="input"
+                required
+                placeholder="e.g. Near Hanuman Mandir / Sector 4 Water Tank"
+                value={form.landmark}
+                onChange={(e) => setForm({ ...form, landmark: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <label className="field-label" style={{ margin: 0 }}>Pin Exact Location (Optional)</label>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  style={{ fontSize: 11.5, padding: "4px 8px" }}
+                  onClick={() => {
+                    if (typeof navigator !== "undefined" && navigator.geolocation) {
+                      navigator.geolocation.getCurrentPosition(
+                        (pos) => setForm((f) => ({ ...f, lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) })),
+                        () => setMsg("Could not read GPS location. Tap the map below to drop a pin.")
+                      );
+                    }
+                  }}
+                >
+                  📍 Use My GPS
+                </button>
+              </div>
+              <MapView
+                height={150}
+                zoom={13}
+                center={form.lat && form.lng ? [form.lat, form.lng] : data.provider.lat && data.provider.lng ? [data.provider.lat, data.provider.lng] : [28.367, 79.4304]}
+                markers={form.lat && form.lng ? [{ id: "pin", lat: form.lat, lng: form.lng, title: "Booking Pin" }] : []}
+                onPickLocation={(lat, lng) => setForm((f) => ({ ...f, lat, lng }))}
+              />
+              {form.lat && form.lng && (
+                <div style={{ fontSize: 11.5, color: "#15803d", marginTop: 4 }}>
+                  ✓ Pinned: {form.lat.toFixed(4)}, {form.lng.toFixed(4)}
+                </div>
+              )}
             </div>
 
             <div>
@@ -578,12 +631,9 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
                   value={form.recipientName}
                   onChange={(e) => setForm({ ...form, recipientName: e.target.value })}
                 />
-                <input
-                  className="input"
-                  placeholder="Family member phone (optional)"
-                  value={form.recipientPhone}
-                  onChange={(e) => setForm({ ...form, recipientPhone: e.target.value })}
-                />
+                <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                  🔒 Phone numbers are kept private — updates &amp; chat stay inside MyDistrict.
+                </div>
               </div>
             )}
 
@@ -618,7 +668,8 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
             )}
 
             <div style={{ fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "8px 10px", borderRadius: 8 }}>
-              🛡️ Includes <strong>7-Day Workmanship Warranty</strong> &amp; pre-work estimate approval.
+              🛡️ Includes <strong>7-Day Workmanship Warranty</strong> &amp; pre-work estimate approval.<br />
+              🔒 <strong>Privacy First:</strong> All conversations happen inside MyDistrict chat — phone numbers are never shared.
             </div>
             <button type="submit" className="btn" style={{ width: "100%" }} disabled={!slotInfo.available}>
               Confirm Booking

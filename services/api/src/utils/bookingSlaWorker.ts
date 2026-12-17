@@ -14,7 +14,7 @@ export async function reassignBookingIfPossible(
     include: {
       service: true,
       district: true,
-      consumer: { select: { name: true, phone: true } },
+      consumer: { select: { name: true } },
     },
   });
 
@@ -99,7 +99,7 @@ export async function reassignBookingIfPossible(
   const code = booking.id.slice(-6).toUpperCase();
   await notifyUser(chosen.userId, {
     title: booking.isUrgent ? "🚨 Urgent Reassigned Booking" : `🔔 New Booking #${code}`,
-    body: `${booking.service.name} (${booking.addressText}) — ₹${booking.priceQuoted}. Reply ACCEPT ${code} or DECLINE ${code} within ${slaMinutes} mins.`,
+    body: `${booking.service.name} (${booking.addressText}) — ₹${booking.priceQuoted}. Open MyDistrict app/dashboard to accept or decline within ${slaMinutes} mins.`,
     payload: { bookingId: booking.id, code },
   });
 
@@ -116,6 +116,29 @@ export async function reassignBookingIfPossible(
   return { reassigned: true, newProviderId: chosen.userId, newProviderName: chosen.displayName };
 }
 
+async function penalizeMissedSla(providerUserId: string) {
+  const profile = await prisma.providerProfile.findUnique({ where: { userId: providerUserId } });
+  if (!profile) return;
+  const nextMissed = profile.consecutiveMissedSla + 1;
+  const nextScore = Math.max(20, profile.reliabilityScore - 10);
+  const autoPause = nextMissed >= 3;
+  await prisma.providerProfile.update({
+    where: { id: profile.id },
+    data: {
+      consecutiveMissedSla: nextMissed,
+      reliabilityScore: nextScore,
+      ...(autoPause ? { isAvailable: false } : {}),
+    },
+  });
+  if (autoPause) {
+    await notifyUser(providerUserId, {
+      title: "Bookings Auto-Paused",
+      body: "You missed 3 consecutive booking requests. Toggle yourself Available on your dashboard when ready.",
+      payload: { reliabilityScore: nextScore },
+    });
+  }
+}
+
 async function scanExpiredBookings() {
   if (scanning) return;
   scanning = true;
@@ -125,10 +148,11 @@ async function scanExpiredBookings() {
         status: "REQUESTED",
         acceptDeadlineAt: { lt: new Date() },
       },
-      select: { id: true },
+      select: { id: true, providerId: true },
       take: 15,
     });
     for (const b of expired) {
+      await penalizeMissedSla(b.providerId);
       await reassignBookingIfPossible(b.id, "Previous pro did not respond in time");
     }
   } catch (err) {
@@ -138,10 +162,49 @@ async function scanExpiredBookings() {
   }
 }
 
+async function scanPreSlotReminders() {
+  try {
+    const now = new Date();
+    const soon = new Date(now.getTime() + 60 * 60_000);
+    const upcoming = await prisma.booking.findMany({
+      where: {
+        status: "CONFIRMED",
+        providerCheckedInAt: null,
+        preSlotReminderSentAt: null,
+        scheduledAt: { gte: now, lte: soon },
+      },
+      include: { service: { select: { name: true } } },
+      take: 20,
+    });
+    for (const b of upcoming) {
+      await prisma.booking.update({
+        where: { id: b.id },
+        data: { preSlotReminderSentAt: now },
+      });
+      const code = b.id.slice(-6).toUpperCase();
+      await notifyUser(b.providerId, {
+        title: `⏰ Upcoming Job #${code} in <60 mins`,
+        body: `${b.service.name} (${b.addressText}). Tap "On My Way" in MyDistrict when leaving.`,
+        payload: { bookingId: b.id },
+      });
+      if (b.assignedTechnicianUserId && b.assignedTechnicianUserId !== b.providerId) {
+        await notifyUser(b.assignedTechnicianUserId, {
+          title: `⏰ Assigned Job #${code} in <60 mins`,
+          body: `${b.service.name} (${b.addressText}). Tap "On My Way" in MyDistrict when leaving.`,
+          payload: { bookingId: b.id },
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[BookingSlaWorker] pre-slot reminder error:", err);
+  }
+}
+
 export function startBookingSlaWorker() {
   if (timer) return;
   timer = setInterval(() => {
     void scanExpiredBookings();
+    void scanPreSlotReminders();
   }, 30_000);
 }
 

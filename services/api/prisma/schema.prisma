@@ -9,6 +9,7 @@ datasource db {
 enum Role {
   CONSUMER
   PROVIDER
+  TECHNICIAN
   ONBOARDING_MANAGER
   EVENT_MANAGER
   SUPPORT_AGENT
@@ -101,6 +102,7 @@ model User {
   totpSecret    String?
   totpEnabled   Boolean    @default(false)
   savedMeasurements Json?
+  cancellationAbuseFlag Boolean @default(false)
   blockedAt     DateTime?
   blockedReason String?
   createdAt     DateTime   @default(now())
@@ -126,6 +128,7 @@ model User {
   jobRequests     JobRequest[]     @relation("ConsumerJobRequests")
   jobBids         JobBid[]         @relation("ProviderJobBids")
   pushTokens      DevicePushToken[]
+  technicianProfiles ProviderStaff[] @relation("TechnicianAccounts")
 
   @@index([referralCode])
 }
@@ -241,12 +244,18 @@ model ProviderProfile {
   favorites   FavoriteProvider[]
   coveredPincodes String[] @default([])
   featuredUntil   DateTime?
+  creditBalance   Int      @default(500)
+  reliabilityScore Int     @default(100)
+  consecutiveMissedSla Int @default(0)
+  creditEntries   ProviderCreditLedger[]
 }
 
 model ProviderStaff {
   id         String          @id @default(cuid())
   providerId String
   provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?           @relation("TechnicianAccounts", fields: [userId], references: [id], onDelete: SetNull)
   name       String
   phone      String?
   roleTitle  String?
@@ -255,6 +264,7 @@ model ProviderStaff {
   createdAt  DateTime        @default(now())
 
   @@index([providerId])
+  @@index([userId])
 }
 
 model ProviderCredential {
@@ -328,6 +338,7 @@ model Booking {
   district        District      @relation(fields: [districtId], references: [id])
   scheduledAt     DateTime
   addressText     String
+  landmark        String?
   lat             Float?
   lng             Float?
   providerLat     Float?
@@ -353,8 +364,13 @@ model Booking {
   warrantyUntil       DateTime?
   warrantyClaimedAt   DateTime?
   warrantyIssue       String?
-  assignedStaffName   String?
-  serviceDetails      Json?
+  assignedStaffName        String?
+  assignedTechnicianUserId String?
+  providerCheckedInAt      DateTime?
+  preSlotReminderSentAt    DateTime?
+  leadFeeCharged           Int           @default(0)
+  tokenAmount              Int           @default(0)
+  serviceDetails           Json?
   couponCode          String?
   discountAmount      Int           @default(0)
   walletUsed          Int           @default(0)
@@ -369,6 +385,8 @@ model Booking {
 
   review   Review?
   messages BookingMessage[]
+
+  @@index([assignedTechnicianUserId, status])
 }
 
 model BookingMessage {
@@ -816,4 +834,17 @@ model RefreshToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+model ProviderCreditLedger {
+  id                String          @id @default(cuid())
+  providerProfileId String
+  providerProfile   ProviderProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
+  amount            Int
+  type              String
+  bookingId         String?
+  note              String
+  createdAt         DateTime        @default(now())
+
+  @@index([providerProfileId, createdAt])
 }

@@ -35,6 +35,9 @@ interface BookingRow {
   serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText?: string;
+  landmark?: string | null;
+  providerCheckedInAt?: string | null;
+  tokenAmount?: number;
   providerLat?: number | null;
   providerLng?: number | null;
   locationUpdatedAt?: string | null;
@@ -340,6 +343,8 @@ export default function Bookings() {
                     {b.isUrgent && <span className="pill pill-red" style={{ fontSize: 11 }}>🚨 Urgent</span>}
                     {b.recipientName && <span className="pill pill-blue" style={{ fontSize: 11 }}>👪 For: {b.recipientName}</span>}
                     {b.assignedStaffName && <span className="pill pill-green" style={{ fontSize: 11 }}>👤 Tech: {b.assignedStaffName}</span>}
+                    {b.providerCheckedInAt && <span className="pill pill-green" style={{ fontSize: 11 }}>🚗 Pro is On The Way!</span>}
+                    {(b.tokenAmount ?? 0) > 0 && <span className="pill pill-blue" style={{ fontSize: 11 }}>🔒 ₹{b.tokenAmount} Refundable Token</span>}
                   </div>
                   <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: 13 }}>
                     {b.paymentMode} / {b.paymentStatus} · ₹{total}
@@ -347,7 +352,7 @@ export default function Bookings() {
                   </p>
                   {b.addressText && (
                     <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: 12.5 }}>
-                      📍 {b.addressText}
+                      📍 {b.addressText}{b.landmark ? ` (Landmark: ${b.landmark})` : ""}
                     </p>
                   )}
                   <ServiceDetailsBadges details={b.serviceDetails} />
@@ -573,6 +578,9 @@ export default function Bookings() {
                         </div>
                       ))
                     )}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "#475569", marginBottom: 6 }}>
+                    🔒 <strong>Platform Chat Only:</strong> Sharing phone numbers or WhatsApp links is blocked for your safety.
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <input

@@ -101,10 +101,14 @@ export default async function authRoutes(app: FastifyInstance) {
       },
     });
 
+    const techStaffCount = await prisma.providerStaff.count({ where: { userId: user.id, active: true } });
+    const isTechnician = user.role === "TECHNICIAN" || techStaffCount > 0;
+    const userPayload = { ...user, isTechnician };
+
     if ((STAFF_ADMIN_ROLES as readonly string[]).includes(user.role)) {
       const adminToken = signAdmin({ sub: user.id, phone: user.phone, role: user.role });
       return {
-        user,
+        user: userPayload,
         isNewUser,
         adminToken,
         permissions: getRolePermissions(user.role),
@@ -113,7 +117,7 @@ export default async function authRoutes(app: FastifyInstance) {
       };
     }
     return {
-      user,
+      user: userPayload,
       isNewUser,
       permissions: getRolePermissions(user.role),
       accessToken: signAccess({ sub: user.id, phone: user.phone, role: user.role }),
@@ -203,7 +207,9 @@ export default async function authRoutes(app: FastifyInstance) {
       where: { id: req.userId! },
       include: { providerProfile: { include: { district: true, services: { include: { service: true } } } } },
     });
-    return { user, permissions: user ? getRolePermissions(user.role) : [] };
+    const techStaffCount = user ? await prisma.providerStaff.count({ where: { userId: user.id, active: true } }) : 0;
+    const isTechnician = Boolean(user && (user.role === "TECHNICIAN" || techStaffCount > 0));
+    return { user: user ? { ...user, isTechnician } : null, permissions: user ? getRolePermissions(user.role) : [] };
   });
 
   app.patch("/me", { preHandler: [requireAuth] }, async (req, reply) => {

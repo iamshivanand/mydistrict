@@ -12,7 +12,7 @@ export async function notifyUser(
     channels?: NotifyChannel[];
   }
 ) {
-  const channels: NotifyChannel[] = opts.channels ?? ["IN_APP", "WHATSAPP", "PUSH"];
+  const channels: NotifyChannel[] = opts.channels ?? ["IN_APP", "PUSH"];
   if (channels.length > 0) {
     await prisma.notification.createMany({
       data: channels.map((channel) => ({

@@ -214,12 +214,12 @@ export const CreateBookingSchema = z.object({
   serviceId: z.string().min(1),
   scheduledAt: z.string().datetime(),
   addressText: z.string().min(5).max(300),
+  landmark: optionalTrimmedString(160),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   paymentMode: PaymentModeSchema,
   isUrgent: z.boolean().optional(),
   recipientName: optionalTrimmedString(80),
-  recipientPhone: optionalTrimmedString(15),
   serviceDetails: z.record(z.string(), z.unknown()).optional(),
   couponCode: optionalTrimmedString(30),
   useWallet: z.boolean().optional(),
@@ -227,7 +227,7 @@ export const CreateBookingSchema = z.object({
 export type CreateBookingInput = z.infer<typeof CreateBookingSchema>;
 
 export const BookingsQuerySchema = z.object({
-  as: z.enum(["consumer", "provider"]).default("consumer"),
+  as: z.enum(["consumer", "provider", "technician"]).default("consumer"),
   status: z.preprocess(emptyToUndefinedString, BookingStatusSchema.optional()),
 });
 export type BookingsQueryInput = z.infer<typeof BookingsQuerySchema>;

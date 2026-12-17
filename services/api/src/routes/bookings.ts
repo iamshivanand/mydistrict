@@ -9,9 +9,14 @@ import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { emitToUser } from "../utils/realtime";
 import { notifyUser } from "../utils/notify";
 import { reassignBookingIfPossible } from "../utils/bookingSlaWorker";
+import { containsContactInfo } from "../utils/chatGuard";
 import { computeCouponDiscount } from "./coupons";
 
 const otp6 = () => crypto.randomInt(100000, 1000000).toString();
+
+export function computeLeadFee(priceQuoted: number): number {
+  return Math.min(150, Math.max(20, Math.round(priceQuoted * 0.1)));
+}
 
 export async function cancelAndRefundBooking(
   booking: {
@@ -21,6 +26,8 @@ export async function cancelAndRefundBooking(
     walletUsed: number;
     couponCode: string | null;
     paymentStatus: string;
+    leadFeeCharged?: number;
+    status?: string;
   },
   actorId: string,
   reason?: string
@@ -51,11 +58,46 @@ export async function cancelAndRefundBooking(
         },
       });
     }
+    if ((booking.leadFeeCharged ?? 0) > 0 && booking.status !== "IN_PROGRESS") {
+      const prof = await tx.providerProfile.findUnique({ where: { userId: booking.providerId } });
+      if (prof) {
+        await tx.providerProfile.update({
+          where: { id: prof.id },
+          data: { creditBalance: { increment: booking.leadFeeCharged! } },
+        });
+        await tx.providerCreditLedger.create({
+          data: {
+            providerProfileId: prof.id,
+            amount: booking.leadFeeCharged!,
+            type: "REFUND",
+            bookingId: booking.id,
+            note: `Lead fee refund for cancelled booking #${booking.id.slice(-6).toUpperCase()}`,
+          },
+        });
+      }
+    }
     if (booking.couponCode) {
       await tx.coupon.updateMany({
         where: { code: booking.couponCode, usedCount: { gt: 0 } },
         data: { usedCount: { decrement: 1 } },
       });
+    }
+    if (actorId === booking.consumerId) {
+      const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000);
+      const recentCancels = await tx.booking.count({
+        where: {
+          consumerId: booking.consumerId,
+          cancelledBy: booking.consumerId,
+          status: "CANCELLED",
+          updatedAt: { gte: sevenDaysAgo },
+        },
+      });
+      if (recentCancels >= 3) {
+        await tx.user.update({
+          where: { id: booking.consumerId },
+          data: { cancellationAbuseFlag: true },
+        });
+      }
     }
     return updated;
   });
@@ -74,18 +116,27 @@ export default async function bookingRoutes(app: FastifyInstance) {
       serviceId: string;
       scheduledAt: string;
       addressText: string;
+      landmark?: string;
       lat?: number;
       lng?: number;
       paymentMode: "ONLINE" | "OFFLINE";
       isUrgent?: boolean;
       recipientName?: string;
-      recipientPhone?: string;
       serviceDetails?: Record<string, unknown>;
       couponCode?: string;
       useWallet?: boolean;
     };
     if (b.providerId === req.userId) {
       return reply.code(400).send({ error: "You cannot book your own service" });
+    }
+    const pendingCount = await prisma.booking.count({
+      where: { consumerId: req.userId!, status: "REQUESTED" },
+    });
+    if (pendingCount >= 3) {
+      return reply.code(429).send({
+        error: "You already have 3 pending unconfirmed bookings. Please wait for confirmation or cancel one first.",
+        code: "TOO_MANY_PENDING_BOOKINGS",
+      });
     }
     const providerUser = await prisma.user.findUnique({
       where: { id: b.providerId },
@@ -155,11 +206,26 @@ export default async function bookingRoutes(app: FastifyInstance) {
     }
 
     const consumer = await prisma.user.findUnique({ where: { id: req.userId! } });
+    if (consumer?.cancellationAbuseFlag && b.paymentMode === "OFFLINE") {
+      return reply.code(400).send({
+        error: "Due to repeated recent cancellations, online payment is required for new bookings.",
+        code: "PREPAYMENT_REQUIRED",
+      });
+    }
     const afterCoupon = Math.max(0, quotedTotal - discountAmount);
     const maxWalletUsable = Math.floor(afterCoupon * 0.5);
-    const walletUsed = b.useWallet && consumer && consumer.walletBalance > 0
+    let walletUsed = b.useWallet && consumer && consumer.walletBalance > 0
       ? Math.min(consumer.walletBalance, maxWalletUsable)
       : 0;
+    const afterWallet = Math.max(0, afterCoupon - walletUsed);
+    let tokenAmount = 0;
+    if (b.paymentMode === "OFFLINE" && (b.isUrgent || afterWallet >= 1500) && consumer) {
+      const remainingWallet = consumer.walletBalance - walletUsed;
+      if (remainingWallet >= 49) {
+        tokenAmount = 49;
+        walletUsed += 49;
+      }
+    }
     const finalQuoted = Math.max(0, afterCoupon - walletUsed);
 
     const scheduledDate = new Date(b.scheduledAt);
@@ -200,6 +266,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
           districtId: providerUser.providerProfile!.districtId,
           scheduledAt: scheduledDate,
           addressText: b.addressText,
+          landmark: b.landmark?.trim() || null,
           lat: b.lat,
           lng: b.lng,
           paymentMode: b.paymentMode,
@@ -208,9 +275,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
           couponCode: appliedCouponCode,
           discountAmount,
           walletUsed,
+          tokenAmount,
           isUrgent: Boolean(b.isUrgent),
           recipientName: b.recipientName ?? null,
-          recipientPhone: b.recipientPhone ?? null,
+          recipientPhone: null,
           serviceDetails: b.serviceDetails ? (b.serviceDetails as never) : undefined,
           completionOtp: otp6(),
           acceptDeadlineAt,
@@ -238,7 +306,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
     await notifyUser(b.providerId, {
       title: b.isUrgent ? `🚨 Urgent Booking #${code}` : `🔔 New Booking #${code}`,
-      body: `${ps.service.name} at ${b.addressText} · ₹${finalQuoted}. Reply ACCEPT ${code} or DECLINE ${code} within ${slaMinutes} mins.`,
+      body: `${ps.service.name} at ${b.addressText} · ₹${finalQuoted}. Open MyDistrict app/dashboard to accept or decline within ${slaMinutes} mins.`,
       payload: { bookingId: booking.id, code, isUrgent: Boolean(b.isUrgent) },
     });
     emitToUser(b.providerId, "booking_update", { bookingId: booking.id, status: booking.status });
@@ -247,13 +315,23 @@ export default async function bookingRoutes(app: FastifyInstance) {
 
   app.get("/mine", { preHandler: [requireAuth] }, async (req) => {
     const query = (req.query ?? {}) as Record<string, string | undefined>;
-    const role = query.as === "provider" ? "provider" : "consumer";
+    const role = query.as === "provider" ? "provider" : query.as === "technician" ? "technician" : "consumer";
     const { page, limit, skip } = parsePageParams(query, 15, 100);
-    const where = role === "provider" ? { providerId: req.userId! } : { consumerId: req.userId! };
+    const where =
+      role === "provider"
+        ? { providerId: req.userId! }
+        : role === "technician"
+          ? { assignedTechnicianUserId: req.userId! }
+          : { consumerId: req.userId! };
     const [bookings, total] = await Promise.all([
       prisma.booking.findMany({
         where,
-        include: { service: { include: { category: true } }, consumer: { select: { id: true, name: true, phone: true } }, provider: { select: { id: true, name: true } }, review: true },
+        include: {
+          service: { include: { category: true } },
+          consumer: { select: { id: true, name: true } },
+          provider: { select: { id: true, name: true } },
+          review: true,
+        },
         orderBy: { createdAt: "desc" },
         skip,
         take: limit,
@@ -279,7 +357,8 @@ export default async function bookingRoutes(app: FastifyInstance) {
     if (!booking) return reply.code(404).send({ error: "Booking not found" });
     const isProvider = booking.providerId === req.userId;
     const isConsumer = booking.consumerId === req.userId;
-    if (!isProvider && !isConsumer) return reply.code(403).send({ error: "Not your booking" });
+    const isAssignedTech = Boolean(booking.assignedTechnicianUserId && booking.assignedTechnicianUserId === req.userId);
+    if (!isProvider && !isConsumer && !isAssignedTech) return reply.code(403).send({ error: "Not your booking" });
 
     if (status === "CANCELLED") {
       if (!["REQUESTED", "CONFIRMED"].includes(booking.status)) return reply.code(400).send({ error: "Cannot cancel now" });
@@ -301,7 +380,9 @@ export default async function bookingRoutes(app: FastifyInstance) {
       return { booking: updated };
     }
 
-    if (!isProvider) return reply.code(403).send({ error: "Only provider can update progress" });
+    if (!isProvider && !(isAssignedTech && (status === "IN_PROGRESS" || status === "COMPLETED"))) {
+      return reply.code(403).send({ error: "Only provider can update progress" });
+    }
     const allowed = TRANSITIONS[booking.status] ?? [];
     if (!allowed.includes(status)) return reply.code(400).send({ error: `Cannot move ${booking.status} -> ${status}` });
 
@@ -365,7 +446,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
             await tx.walletLedger.createMany({
               data: [
                 { userId: cons.id, amount: 100, type: "CREDIT", reason: "Referral welcome bonus", bookingId: booking.id },
-                { userId: cons.referredById, amount: 100, type: "CREDIT", reason: `Referral reward for ${cons.name || cons.phone}`, bookingId: booking.id },
+                { userId: cons.referredById, amount: 100, type: "CREDIT", reason: `Referral reward for ${cons.name || "Referred friend"}`, bookingId: booking.id },
               ],
             });
           }
@@ -382,19 +463,92 @@ export default async function bookingRoutes(app: FastifyInstance) {
       return { booking: updated };
     }
 
+    if (status === "CONFIRMED") {
+      const leadFee = computeLeadFee(booking.priceQuoted);
+      const confirmTx = await prisma.$transaction(async (tx) => {
+        const prof = await tx.providerProfile.findUnique({ where: { userId: booking.providerId } });
+        if (!prof) return { error: "Provider profile not found", code: "NOT_FOUND" as const };
+        if (prof.creditBalance < leadFee) {
+          return {
+            error: `Insufficient provider credits (need ₹${leadFee}, balance ₹${prof.creditBalance}). Top up your credit wallet to accept this booking.`,
+            code: "INSUFFICIENT_CREDITS" as const,
+            requiredCredits: leadFee,
+            currentBalance: prof.creditBalance,
+          };
+        }
+        await tx.providerProfile.update({
+          where: { id: prof.id },
+          data: {
+            creditBalance: { decrement: leadFee },
+            consecutiveMissedSla: 0,
+            reliabilityScore: Math.min(100, prof.reliabilityScore + 2),
+          },
+        });
+        await tx.providerCreditLedger.create({
+          data: {
+            providerProfileId: prof.id,
+            amount: -leadFee,
+            type: "LEAD_FEE",
+            bookingId: booking.id,
+            note: `Lead fee for booking #${booking.id.slice(-6).toUpperCase()}`,
+          },
+        });
+        const u = await tx.booking.update({
+          where: { id: booking.id },
+          data: {
+            status: "CONFIRMED",
+            acceptDeadlineAt: null,
+            leadFeeCharged: leadFee,
+          },
+        });
+        return { booking: u };
+      });
+      if ("error" in confirmTx) {
+        return reply.code(confirmTx.code === "INSUFFICIENT_CREDITS" ? 402 : 404).send(confirmTx);
+      }
+      await notifyUser(booking.consumerId, {
+        title: "Booking Confirmed",
+        body: `Provider confirmed your booking #${booking.id.slice(-6).toUpperCase()}.`,
+        payload: { bookingId: booking.id },
+      });
+      emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status: "CONFIRMED" });
+      return { booking: confirmTx.booking };
+    }
+
     const updated = await prisma.booking.update({
       where: { id: booking.id },
       data: {
         status: status as never,
-        ...(status === "CONFIRMED" ? { acceptDeadlineAt: null } : {}),
       },
     });
     await notifyUser(booking.consumerId, {
-      title: `Booking ${status === "CONFIRMED" ? "Confirmed" : "In Progress"}`,
+      title: `Booking In Progress`,
       body: `Provider updated your booking #${booking.id.slice(-6).toUpperCase()} to ${status}.`,
       payload: { bookingId: booking.id },
     });
     emitToUser(booking.consumerId, "booking_update", { bookingId: booking.id, status });
+    return { booking: updated };
+  });
+
+  app.post("/:id/check-in", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking || (booking.providerId !== req.userId && booking.assignedTechnicianUserId !== req.userId)) {
+      return reply.code(404).send({ error: "Booking not found" });
+    }
+    if (booking.status !== "CONFIRMED") {
+      return reply.code(400).send({ error: "Check-in is only available for CONFIRMED bookings" });
+    }
+    const updated = await prisma.booking.update({
+      where: { id },
+      data: { providerCheckedInAt: new Date() },
+    });
+    await notifyUser(booking.consumerId, {
+      title: "🚗 Pro is On The Way!",
+      body: `Your ${booking.assignedStaffName ? `technician (${booking.assignedStaffName})` : "verified pro"} has checked in and is heading to your address for #${id.slice(-6).toUpperCase()}.`,
+      payload: { bookingId: id },
+    });
+    emitToUser(booking.consumerId, "booking_update", { bookingId: id, status: booking.status });
     return { booking: updated };
   });
 
@@ -456,7 +610,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
       where: { id },
       include: { service: { include: { category: true } } },
     });
-    if (!booking || booking.providerId !== req.userId) {
+    if (!booking || (booking.providerId !== req.userId && booking.assignedTechnicianUserId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
     if (!["CONFIRMED", "IN_PROGRESS"].includes(booking.status)) {
@@ -570,7 +724,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
   app.post("/:id/completion-proof", { preHandler: [requireAuth] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const booking = await prisma.booking.findUnique({ where: { id } });
-    if (!booking || booking.providerId !== req.userId) {
+    if (!booking || (booking.providerId !== req.userId && booking.assignedTechnicianUserId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
     let uploaded: string[] = [];
@@ -620,7 +774,7 @@ export default async function bookingRoutes(app: FastifyInstance) {
       where: { id },
       include: { service: { include: { category: true } } },
     });
-    if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId)) {
+    if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId && booking.assignedTechnicianUserId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
     const messages = await prisma.bookingMessage.findMany({
@@ -637,25 +791,29 @@ export default async function bookingRoutes(app: FastifyInstance) {
       where: { id },
       include: { service: { include: { category: true } } },
     });
-    if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId)) {
+    if (!booking || (booking.consumerId !== req.userId && booking.providerId !== req.userId && booking.assignedTechnicianUserId !== req.userId)) {
       return reply.code(404).send({ error: "Booking not found" });
     }
     const body = typeof (req.body as { body?: unknown })?.body === "string" ? (req.body as { body: string }).body.trim() : "";
     if (!body || body.length > 500) return reply.code(400).send({ error: "Message must be 1-500 characters" });
-    const senderRole = booking.providerId === req.userId ? "PROVIDER" : "CONSUMER";
+    const guard = containsContactInfo(body);
+    if (guard.blocked) {
+      return reply.code(400).send({
+        error: `${guard.reason} Please keep all communication inside MyDistrict chat.`,
+        code: "CONTACT_SHARING_BLOCKED",
+      });
+    }
+    const isAssignedTech = Boolean(booking.assignedTechnicianUserId && booking.assignedTechnicianUserId === req.userId);
+    const senderRole = isAssignedTech ? "TECHNICIAN" : booking.providerId === req.userId ? "PROVIDER" : "CONSUMER";
     const message = await prisma.bookingMessage.create({
       data: { bookingId: id, senderId: req.userId!, senderRole, body },
     });
-    await prisma.notification.create({
-      data: {
-        userId: senderRole === "PROVIDER" ? booking.consumerId : booking.providerId,
-        channel: "IN_APP",
-        title: senderRole === "PROVIDER" ? "Message from Provider" : "Message from Customer",
-        body: body.slice(0, 140),
-        payload: { bookingId: id },
-      },
+    const recipient = senderRole === "CONSUMER" ? booking.providerId : booking.consumerId;
+    await notifyUser(recipient, {
+      title: senderRole === "CONSUMER" ? "Message from Customer" : "Message from Pro",
+      body: body.slice(0, 140),
+      payload: { bookingId: id },
     });
-    const recipient = senderRole === "PROVIDER" ? booking.consumerId : booking.providerId;
     emitToUser(recipient, "chat_message", { bookingId: id, message });
     return reply.code(201).send({ message });
   });
@@ -713,11 +871,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
       include: {
         service: true,
         district: true,
-        consumer: { select: { name: true, phone: true } },
+        consumer: { select: { name: true } },
         provider: {
           select: {
             name: true,
-            phone: true,
             providerProfile: { select: { displayName: true, skillCardNumber: true, shopName: true } },
           },
         },
@@ -733,8 +890,8 @@ export default async function bookingRoutes(app: FastifyInstance) {
         issuedAt: booking.updatedAt,
         district: booking.district.name,
         serviceName: booking.service.name,
-        consumerName: booking.consumer.name || booking.consumer.phone,
-        providerName: booking.provider.providerProfile?.displayName || booking.provider.name || booking.provider.phone,
+        consumerName: booking.consumer.name || "Customer",
+        providerName: booking.provider.providerProfile?.displayName || booking.provider.name || "Verified Pro",
         skillCardNumber: booking.provider.providerProfile?.skillCardNumber ?? null,
         addressText: booking.addressText,
         status: booking.status,
@@ -814,13 +971,36 @@ export default async function bookingRoutes(app: FastifyInstance) {
       include: { service: { include: { category: true } } },
     });
     if (!booking || booking.providerId !== req.userId) return reply.code(404).send({ error: "Booking not found" });
-    const staffName = typeof (req.body as { staffName?: unknown })?.staffName === "string"
-      ? (req.body as { staffName: string }).staffName.trim().slice(0, 80)
-      : "";
+    const body = (req.body ?? {}) as { staffId?: unknown; staffName?: unknown };
+    const staffId = typeof body.staffId === "string" ? body.staffId.trim() : "";
+    let assignedStaffName = typeof body.staffName === "string" ? body.staffName.trim().slice(0, 80) : "";
+    let assignedTechnicianUserId: string | null = null;
+    if (staffId) {
+      const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+      if (profile) {
+        const staffMember = await prisma.providerStaff.findFirst({
+          where: { id: staffId, providerId: profile.id, active: true },
+        });
+        if (staffMember) {
+          assignedStaffName = staffMember.name;
+          assignedTechnicianUserId = staffMember.userId ?? null;
+        }
+      }
+    }
     const updated = await prisma.booking.update({
       where: { id },
-      data: { assignedStaffName: staffName || null },
+      data: {
+        assignedStaffName: assignedStaffName || null,
+        assignedTechnicianUserId,
+      },
     });
+    if (assignedTechnicianUserId) {
+      await notifyUser(assignedTechnicianUserId, {
+        title: `🔧 New Job Assigned #${id.slice(-6).toUpperCase()}`,
+        body: `${booking.service.name} at ${booking.addressText}. Open MyDistrict to view & check in.`,
+        payload: { bookingId: id },
+      });
+    }
     return { booking: updated };
   });
 }

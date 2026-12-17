@@ -4,6 +4,7 @@ import { z } from "zod";
 export const RoleSchema = z.enum([
   "CONSUMER",
   "PROVIDER",
+  "TECHNICIAN",
   "ONBOARDING_MANAGER",
   "EVENT_MANAGER",
   "SUPPORT_AGENT",

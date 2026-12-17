@@ -479,6 +479,18 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
 
     assert.equal(shared.RoleSchema.parse("EVENT_MANAGER"), "EVENT_MANAGER");
     assert.equal(shared.RoleSchema.parse("SUPPORT_AGENT"), "SUPPORT_AGENT");
+    assert.equal(shared.RoleSchema.parse("TECHNICIAN"), "TECHNICIAN");
+    assert.equal(shared.BookingsQuerySchema.parse({ as: "technician" }).as, "technician");
+    const bookingWithLandmark = shared.CreateBookingSchema.parse({
+      providerId: CUID_1,
+      serviceId: CUID_2,
+      scheduledAt: "2026-12-01T10:00:00.000Z",
+      addressText: "12 MG Road, Bareilly",
+      landmark: "Near Hanuman Mandir",
+      paymentMode: "OFFLINE",
+    });
+    assert.equal(bookingWithLandmark.landmark, "Near Hanuman Mandir");
+    assert.equal("recipientPhone" in bookingWithLandmark, false);
     const acProfile = shared.resolveServiceProfile("ac-service-repair", "AC Service & Repair");
     assert.equal(acProfile.slug, "ac-service-repair");
     assert.ok(shared.computeEstimatedTotal(549, acProfile, { units: 2 }) > 549);

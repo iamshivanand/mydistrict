@@ -14,6 +14,8 @@ import { validate } from "../middleware/validate";
 import { generateSkillCardNumber, recomputeProviderSkillTier } from "../utils/skillCard";
 import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { signFileAccess } from "../utils/fileSigning";
+import { getStorageMode } from "../utils/storageAdapter";
+import { getRealtimeMode } from "../utils/realtime";
 
 const requireFullAdmin = requireRole("ADMIN", "SUPER_ADMIN");
 const requireOnboardingRole = requireRole("ONBOARDING_MANAGER", "ADMIN", "SUPER_ADMIN");
@@ -799,5 +801,38 @@ export default async function adminRoutes(app: FastifyInstance) {
       autoApprove: d.autoApprove,
     });
     return reply.code(201).send({ profile });
+  });
+
+  app.get("/system-readiness", { preHandler: [requireFullAdmin] }, async () => {
+    const [flaggedConsumersCount, autoPausedProvidersCount] = await Promise.all([
+      prisma.user.count({ where: { cancellationAbuseFlag: true } }),
+      prisma.providerProfile.count({ where: { consecutiveMissedSla: { gte: 3 }, isAvailable: false } }),
+    ]);
+    return {
+      readiness: {
+        database: "POSTGRES_OK",
+        smsOtp: process.env.MSG91_AUTH_KEY ? "MSG91_LIVE" : "DEV_MOCK_OTP",
+        payments: process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET ? "RAZORPAY_LIVE" : "SANDBOX_MODE",
+        push: process.env.EXPO_ACCESS_TOKEN ? "EXPO_PUSH_TOKEN_SET" : "EXPO_PUBLIC_PUSH",
+        storage: getStorageMode(),
+        realtime: getRealtimeMode(),
+        contactPrivacy: {
+          mode: "PLATFORM_CHAT_ONLY",
+          whatsappDirectReply: false,
+          chatContactFilter: true,
+        },
+        flaggedConsumersCount,
+        autoPausedProvidersCount,
+      },
+    };
+  });
+
+  app.post("/users/:id/clear-abuse-flag", { preHandler: [requireFullAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const u = await prisma.user.findUnique({ where: { id } });
+    if (!u) return reply.code(404).send({ error: "User not found" });
+    await prisma.user.update({ where: { id }, data: { cancellationAbuseFlag: false } });
+    await audit(req.userId!, "CLEAR_ABUSE_FLAG", "User", id);
+    return { ok: true };
   });
 }

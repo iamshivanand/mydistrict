@@ -40,6 +40,7 @@ interface ProviderLeave {
 
 interface StaffMember {
   id: string;
+  userId?: string | null;
   name: string;
   phone?: string | null;
   roleTitle?: string | null;
@@ -53,6 +54,9 @@ interface ProviderProfile {
   rejectionReason?: string | null;
   avgRating?: number;
   isAvailable?: boolean;
+  creditBalance?: number;
+  reliabilityScore?: number;
+  consecutiveMissedSla?: number;
   isEmergencyReady?: boolean;
   workStartHour?: number;
   workEndHour?: number;
@@ -79,7 +83,6 @@ interface ProviderBooking {
   priceNote?: string | null;
   isUrgent?: boolean;
   recipientName?: string | null;
-  recipientPhone?: string | null;
   issuePhotoUrls?: string[];
   completionPhotoUrls?: string[];
   completionProof?: Record<string, unknown> | null;
@@ -88,12 +91,14 @@ interface ProviderBooking {
   warrantyClaimedAt?: string | null;
   warrantyIssue?: string | null;
   assignedStaffName?: string | null;
+  providerCheckedInAt?: string | null;
   acceptDeadlineAt?: string | null;
   serviceDetails?: Record<string, unknown> | null;
   scheduledAt: string;
   addressText: string;
+  landmark?: string | null;
   service: { name: string; category?: { id: string; name: string; slug: string; uiConfig?: Record<string, unknown> | null } | null };
-  consumer?: { name?: string | null; phone: string };
+  consumer?: { name?: string | null };
 }
 
 export default function ProviderDashboardPage() {
@@ -160,25 +165,37 @@ export default function ProviderDashboardPage() {
     rating: number;
     comment?: string | null;
     providerReply?: string | null;
-    consumer?: { name?: string | null; phone: string };
+    consumer?: { name?: string | null };
     booking?: { service?: { name: string } };
   }>>([]);
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
   const [coverageInput, setCoverageInput] = useState("");
+  const [creditBalance, setCreditBalance] = useState<number>(500);
+  const [creditLedger, setCreditLedger] = useState<Array<{ id: string; amount: number; type: string; note: string; createdAt: string }>>([]);
+  const [showLedger, setShowLedger] = useState(false);
+  const [isTechnicianUser, setIsTechnicianUser] = useState(false);
+  const [techBookings, setTechBookings] = useState<ProviderBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ text: string; kind: "ok" | "err" } | null>(null);
 
   async function loadAll() {
     setLoading(true);
     try {
-      const [statusRes, bookingsRes, catRes, subRes, analyticsRes] = await Promise.all([
+      const [statusRes, bookingsRes, catRes, subRes, analyticsRes, creditsRes, meRes, techRes] = await Promise.all([
         api().get<{ profile: ProviderProfile | null }>("/providers/me/status"),
         api().get<{ bookings: ProviderBooking[]; pagination?: { page: number; hasMore: boolean; total: number } }>("/bookings/mine?as=provider&page=1&limit=15"),
         api().get<{ categories: CatalogCategoryOption[] }>("/catalog/categories?page=1&limit=100").catch(() => ({ categories: [] })),
         api().get<{ subscriptions: typeof providerSubs }>("/subscriptions/mine?as=provider").catch(() => ({ subscriptions: [] })),
         api().get<{ analytics: typeof analytics; reviews: typeof provReviews }>("/providers/me/analytics").catch(() => ({ analytics: null, reviews: [] })),
+        api().get<{ creditBalance: number; ledger: typeof creditLedger }>("/providers/me/credits").catch(() => ({ creditBalance: 500, ledger: [] })),
+        api().get<{ user?: { isTechnician?: boolean } }>("/auth/me").catch(() => ({ user: undefined })),
+        api().get<{ bookings: ProviderBooking[] }>("/bookings/mine?as=technician&page=1&limit=15").catch(() => ({ bookings: [] })),
       ]);
       setProfile(statusRes.profile);
+      setCreditBalance(creditsRes.creditBalance ?? statusRes.profile?.creditBalance ?? 500);
+      setCreditLedger(creditsRes.ledger ?? []);
+      setIsTechnicianUser(Boolean(meRes.user?.isTechnician));
+      setTechBookings(techRes.bookings ?? []);
       setCatalogCats(catRes.categories ?? []);
       setProviderSubs(subRes.subscriptions ?? []);
       setAnalytics(analyticsRes.analytics ?? null);
@@ -365,10 +382,37 @@ export default function ProviderDashboardPage() {
     }
   }
 
-  async function assignStaff(bookingId: string, name: string) {
+  async function assignStaff(bookingId: string, staffId: string) {
     try {
-      await api().patch(`/bookings/${bookingId}/assign-staff`, { staffName: name });
-      setMsg({ text: name ? `Assigned to ${name}.` : "Staff unassigned.", kind: "ok" });
+      const selected = (profile?.staff ?? []).find((s) => s.id === staffId);
+      await api().patch(`/bookings/${bookingId}/assign-staff`, {
+        staffId: staffId || undefined,
+        staffName: selected?.name ?? "",
+      });
+      setMsg({ text: selected ? `Assigned to ${selected.name}.` : "Staff unassigned.", kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function topUpCredits(amount: number) {
+    setMsg(null);
+    try {
+      const res = await api().post<{ creditBalance: number }>("/providers/me/credits/topup", { amount });
+      setCreditBalance(res.creditBalance);
+      setMsg({ text: `✓ Added ₹${amount} to your credit wallet!`, kind: "ok" });
+      loadAll();
+    } catch (err) {
+      setMsg({ text: (err as Error).message, kind: "err" });
+    }
+  }
+
+  async function checkInOnMyWay(bookingId: string) {
+    setMsg(null);
+    try {
+      await api().post(`/bookings/${bookingId}/check-in`, {});
+      setMsg({ text: "✓ Checked in! Customer notified that you are on the way.", kind: "ok" });
       loadAll();
     } catch (err) {
       setMsg({ text: (err as Error).message, kind: "err" });
@@ -598,6 +642,77 @@ export default function ProviderDashboardPage() {
 
   if (loading) return <div className="card">Loading Provider Hub…</div>;
 
+  if (!profile && isTechnicianUser) {
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <div className="card">
+          <h1 style={{ margin: "0 0 6px", fontSize: 22 }}>🔧 Field Technician Assigned Jobs ({techBookings.length})</h1>
+          <p style={{ margin: 0, color: "#64748b", fontSize: 13.5 }}>
+            🔒 Customer phone numbers are private — use In-App Chat to coordinate arrival and enter the customer&apos;s 6-digit completion OTP after work.
+          </p>
+        </div>
+        {msg && <div className={msg.kind === "ok" ? "alert alert-ok" : "alert"}>{msg.text}</div>}
+        {techBookings.length === 0 ? (
+          <div className="card" style={{ color: "#64748b" }}>No jobs assigned to your technician account yet.</div>
+        ) : (
+          techBookings.map((b) => (
+            <div key={b.id} className="card" style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                <strong>#{b.id.slice(-6).toUpperCase()} · {b.service?.name} · ₹{b.priceFinal ?? b.priceQuoted}</strong>
+                <span className="pill pill-blue">{b.status}</span>
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, color: "#475569" }}>
+                Customer: {b.consumer?.name || "Customer"} · {new Date(b.scheduledAt).toLocaleString()}
+              </p>
+              <p style={{ margin: 0, fontSize: 13.5, color: "#64748b" }}>
+                📍 {b.addressText}{b.landmark ? ` (Landmark: ${b.landmark})` : ""}
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => openChat(b.id)}>💬 In-App Chat</button>
+                {b.status === "CONFIRMED" && !b.providerCheckedInAt && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => checkInOnMyWay(b.id)}>🚗 On My Way</button>
+                )}
+                {b.providerCheckedInAt && <span className="pill pill-green">✓ On The Way</span>}
+                {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => shareLiveLocation(b.id)}>🛰️ Share GPS</button>
+                )}
+                {b.status === "CONFIRMED" && (
+                  <button type="button" className="btn btn-sm" onClick={() => updateBooking(b.id, "IN_PROGRESS")}>Start Job</button>
+                )}
+                {b.status === "IN_PROGRESS" && (
+                  <>
+                    <input
+                      className="input"
+                      style={{ maxWidth: 150 }}
+                      placeholder="Customer 6-digit OTP"
+                      value={otpByBooking[b.id] ?? ""}
+                      onChange={(e) => setOtpByBooking({ ...otpByBooking, [b.id]: e.target.value })}
+                    />
+                    <button type="button" className="btn btn-sm" onClick={() => updateBooking(b.id, "COMPLETED")}>Complete Job</button>
+                  </>
+                )}
+              </div>
+              {chatId === b.id && (
+                <div style={{ paddingTop: 8, borderTop: "1px solid var(--border)", display: "grid", gap: 6 }}>
+                  <div style={{ fontSize: 11.5, color: "#64748b" }}>🔒 Platform Chat Only — phone numbers are blocked.</div>
+                  {chatMsgs.map((m) => (
+                    <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole !== "CONSUMER" ? "#eff6ff" : "#f1f5f9", fontSize: 13 }}>
+                      <strong>{m.senderRole !== "CONSUMER" ? "You" : "Customer"}:</strong> {m.body}
+                    </div>
+                  ))}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input className="input" placeholder="Message customer…" value={chatText} onChange={(e) => setChatText(e.target.value)} />
+                    <button type="button" className="btn btn-sm" onClick={() => sendChat(b.id)}>Send</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    );
+  }
+
   if (!profile) {
     return (
       <div className="card" style={{ maxWidth: 540, margin: "24px auto", textAlign: "center" }}>
@@ -653,6 +768,43 @@ export default function ProviderDashboardPage() {
       </div>
 
       {/* Earnings & Stats */}
+      <section className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, background: creditBalance < 50 ? "#fef2f2" : "#f8fafc" }}>
+        <div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 16 }}>💳 Provider Credit Wallet: ₹{creditBalance}</strong>
+            <span className={`pill ${(profile.reliabilityScore ?? 100) >= 80 ? "pill-green" : "pill-amber"}`}>
+              ⭐ Reliability: {profile.reliabilityScore ?? 100}%
+            </span>
+            {profile.isAvailable === false && (profile.consecutiveMissedSla ?? 0) >= 3 && (
+              <span className="pill pill-red">⚠️ Auto-Paused (3 missed SLAs) — Click Resume New Bookings when ready</span>
+            )}
+            {creditBalance < 50 && (
+              <span className="pill pill-red">Low balance — top up to accept new bookings</span>
+            )}
+          </div>
+          <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 4 }}>
+            Small refundable lead fee (10%, ₹20–₹150) is deducted only when you Accept a booking, and refunded if the customer cancels before work starts.
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-sm" onClick={() => topUpCredits(500)}>+ Top Up ₹500</button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowLedger(!showLedger)}>
+            {showLedger ? "Hide Ledger" : `Ledger (${creditLedger.length})`}
+          </button>
+        </div>
+        {showLedger && creditLedger.length > 0 && (
+          <div style={{ width: "100%", display: "grid", gap: 6, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+            {creditLedger.slice(0, 8).map((entry) => (
+              <div key={entry.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                <span>{entry.note}</span>
+                <strong style={{ color: entry.amount >= 0 ? "#15803d" : "#b91c1c" }}>
+                  {entry.amount >= 0 ? `+₹${entry.amount}` : `-₹${Math.abs(entry.amount)}`}
+                </strong>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
       <div className="grid-3">
         <div className="card">
           <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>NET PAYOUT (95%)</div>
@@ -746,8 +898,11 @@ export default function ProviderDashboardPage() {
                     )}
                     {b.recipientName && (
                       <span className="pill pill-blue" style={{ fontSize: 11 }}>
-                        👪 For: {b.recipientName}{b.recipientPhone ? ` (${b.recipientPhone})` : ""}
+                        👪 For: {b.recipientName}
                       </span>
+                    )}
+                    {b.providerCheckedInAt && (
+                      <span className="pill pill-green" style={{ fontSize: 11 }}>🚗 Checked In (On The Way)</span>
                     )}
                     {b.warrantyClaimedAt && (
                       <span className="pill pill-amber" style={{ fontSize: 11 }}>🛡️ Warranty Re-visit</span>
@@ -756,10 +911,10 @@ export default function ProviderDashboardPage() {
                   <span className="pill pill-blue">{b.status} · {b.paymentMode} ({b.paymentStatus})</span>
                 </div>
                 <p style={{ margin: "6px 0", fontSize: 13.5, color: "#475569" }}>
-                  Customer: {b.consumer?.name || "Customer"} ({b.consumer?.phone ?? "—"}) · Scheduled: {new Date(b.scheduledAt).toLocaleString()}
+                  Customer: {b.consumer?.name || "Customer"} · Scheduled: {new Date(b.scheduledAt).toLocaleString()}
                 </p>
                 <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#64748b" }}>
-                  Address: {b.addressText}
+                  Address: {b.addressText}{b.landmark ? ` (Landmark: ${b.landmark})` : ""}
                 </p>
                 <ServiceDetailsBadges details={b.serviceDetails} />
                 {b.warrantyIssue && (
@@ -788,14 +943,19 @@ export default function ProviderDashboardPage() {
                     <select
                       className="select"
                       style={{ width: 170 }}
-                      value={b.assignedStaffName ?? ""}
+                      value={(profile.staff ?? []).find((st) => st.name === b.assignedStaffName)?.id ?? ""}
                       onChange={(e) => assignStaff(b.id, e.target.value)}
                     >
                       <option value="">Assign Technician…</option>
                       {(profile.staff ?? []).map((st) => (
-                        <option key={st.id} value={st.name}>{st.name}</option>
+                        <option key={st.id} value={st.id}>{st.name}{st.userId ? " 📱" : ""}</option>
                       ))}
                     </select>
+                  )}
+                  {b.status === "CONFIRMED" && !b.providerCheckedInAt && (
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => checkInOnMyWay(b.id)}>
+                      🚗 On My Way
+                    </button>
                   )}
                   {b.status === "REQUESTED" && (
                     <>
@@ -873,6 +1033,9 @@ export default function ProviderDashboardPage() {
 
                 {chatId === b.id && (
                   <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", display: "grid", gap: 8 }}>
+                    <div style={{ fontSize: 11.5, color: "#475569" }}>
+                      🔒 <strong>Platform Chat Only:</strong> Sharing phone numbers or WhatsApp links is blocked.
+                    </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <button type="button" className="btn btn-outline btn-sm" onClick={() => sendChat(b.id, "On my way (15 mins)")}>
                         🚗 On my way
@@ -918,7 +1081,7 @@ export default function ProviderDashboardPage() {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {(profile.staff ?? []).map((st) => (
               <span key={st.id} className="pill pill-blue" style={{ gap: 8 }}>
-                👤 {st.name}{st.roleTitle ? ` (${st.roleTitle})` : ""}
+                👤 {st.name}{st.roleTitle ? ` (${st.roleTitle})` : ""}{st.userId ? " · 📱 Sub-Account Active" : ""}
                 <button
                   type="button"
                   onClick={() => removeStaff(st.id)}
@@ -1230,7 +1393,7 @@ export default function ProviderDashboardPage() {
             {providerSubs.map((sub) => (
               <div key={sub.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
                 <div>
-                  <strong>{sub.consumer?.name || sub.consumer?.phone || "Customer"}</strong> — {sub.plan.title} ({sub.plan.cadence})
+                  <strong>{sub.consumer?.name || "Customer"}</strong> — {sub.plan.title} ({sub.plan.cadence})
                   <div style={{ fontSize: 12.5, color: "#64748b" }}>📍 {sub.addressText}</div>
                 </div>
                 <span className={`pill ${sub.status === "ACTIVE" ? "pill-green" : sub.status === "PAUSED" ? "pill-amber" : "pill-red"}`}>
@@ -1282,7 +1445,7 @@ export default function ProviderDashboardPage() {
           {provReviews.map((rv) => (
             <div key={rv.id} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)", display: "grid", gap: 6 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong>{rv.consumer?.name || rv.consumer?.phone || "Customer"} · {rv.booking?.service?.name}</strong>
+                <strong>{rv.consumer?.name || "Customer"} · {rv.booking?.service?.name}</strong>
                 <span className="pill pill-amber">★ {rv.rating}</span>
               </div>
               {rv.comment && <p style={{ margin: 0, fontSize: 13.5, color: "#334155" }}>{rv.comment}</p>}

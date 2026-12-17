@@ -39,6 +39,7 @@ const PUBLIC_PROVIDER_SELECT = {
   showLocation: true,
   avgRating: true,
   totalReviews: true,
+  reliabilityScore: true,
   isAvailable: true,
   isEmergencyReady: true,
   workStartHour: true,
@@ -57,7 +58,7 @@ const PUBLIC_PROVIDER_SELECT = {
   district: true,
   services: { where: { active: true }, include: { service: { include: { category: true } } } },
   subServices: { where: { active: true }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, price: true, unit: true, description: true } },
-  staff: { where: { active: true }, select: { id: true, name: true, roleTitle: true, onLeave: true } },
+  staff: { where: { active: true }, select: { id: true, userId: true, name: true, roleTitle: true, onLeave: true } },
   credentials: {
     where: { status: "APPROVED" },
     orderBy: { createdAt: "desc" },
@@ -305,7 +306,8 @@ export default async function providerRoutes(app: FastifyInstance) {
       select: PUBLIC_PROVIDER_SELECT,
     });
     if (!p || p.verificationStatus !== "APPROVED") return reply.code(404).send({ error: "Provider not found" });
-    const [reviews, totalReviews] = await Promise.all([
+    const serviceIds = p.services.map((s) => s.serviceId);
+    const [reviews, totalReviews, areaAvailableProsCount] = await Promise.all([
       prisma.review.findMany({
         where: { providerId: p.userId },
         include: { consumer: { select: { name: true } } },
@@ -313,9 +315,19 @@ export default async function providerRoutes(app: FastifyInstance) {
         take: 10,
       }),
       prisma.review.count({ where: { providerId: p.userId } }),
+      prisma.providerProfile.count({
+        where: {
+          districtId: p.districtId,
+          verificationStatus: "APPROVED",
+          isAvailable: true,
+          user: { status: "ACTIVE" },
+          ...(serviceIds.length > 0 ? { services: { some: { serviceId: { in: serviceIds }, active: true } } } : {}),
+        },
+      }),
     ]);
     return {
       provider: sanitizePublicProvider(p),
+      areaAvailableProsCount,
       reviews,
       reviewsPagination: buildPaginationMeta(1, 10, totalReviews),
     };
@@ -513,9 +525,56 @@ export default async function providerRoutes(app: FastifyInstance) {
         : profile.workEndHour;
     const updated = await prisma.providerProfile.update({
       where: { id: profile.id },
-      data: { isAvailable, isEmergencyReady, workStartHour, workEndHour },
+      data: {
+        isAvailable,
+        isEmergencyReady,
+        workStartHour,
+        workEndHour,
+        ...(isAvailable ? { consecutiveMissedSla: 0 } : {}),
+      },
     });
     return { profile: updated };
+  });
+
+  app.get("/me/credits", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const ledger = await prisma.providerCreditLedger.findMany({
+      where: { providerProfileId: profile.id },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    });
+    return {
+      creditBalance: profile.creditBalance,
+      reliabilityScore: profile.reliabilityScore,
+      consecutiveMissedSla: profile.consecutiveMissedSla,
+      ledger,
+    };
+  });
+
+  app.post("/me/credits/topup", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "No provider profile" });
+    const rawAmount = Number((req.body as { amount?: unknown })?.amount ?? 0);
+    const amount = Math.round(rawAmount);
+    if (!Number.isFinite(amount) || amount < 100 || amount > 25000) {
+      return reply.code(400).send({ error: "Top-up amount must be between ₹100 and ₹25,000" });
+    }
+    const [updated, entry] = await prisma.$transaction([
+      prisma.providerProfile.update({
+        where: { id: profile.id },
+        data: { creditBalance: { increment: amount } },
+      }),
+      prisma.providerCreditLedger.create({
+        data: {
+          providerProfileId: profile.id,
+          amount,
+          type: "TOPUP",
+          note: `Credit wallet top-up (+₹${amount})`,
+        },
+      }),
+    ]);
+    return { creditBalance: updated.creditBalance, entry };
   });
 
   app.post("/me/staff", { preHandler: [requireAuth] }, async (req, reply) => {
@@ -526,11 +585,23 @@ export default async function providerRoutes(app: FastifyInstance) {
     if (name.length < 2 || name.length > 80) {
       return reply.code(400).send({ error: "Staff name must be 2-80 characters" });
     }
+    const rawDigits = typeof body.phone === "string" ? body.phone.replace(/\D/g, "") : "";
+    const normalizedPhone = rawDigits.length >= 10 ? rawDigits.slice(-10) : "";
+    let linkedUserId: string | null = null;
+    if (/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      const techUser = await prisma.user.upsert({
+        where: { phone: normalizedPhone },
+        create: { phone: normalizedPhone, name, role: "TECHNICIAN", phoneVerified: true },
+        update: {},
+      });
+      linkedUserId = techUser.id;
+    }
     const staff = await prisma.providerStaff.create({
       data: {
         providerId: profile.id,
+        userId: linkedUserId,
         name,
-        phone: typeof body.phone === "string" ? body.phone.trim().slice(0, 20) || null : null,
+        phone: normalizedPhone || (typeof body.phone === "string" ? body.phone.trim().slice(0, 20) || null : null),
         roleTitle: typeof body.roleTitle === "string" ? body.roleTitle.trim().slice(0, 60) || null : null,
       },
     });
@@ -668,7 +739,7 @@ export default async function providerRoutes(app: FastifyInstance) {
       prisma.serviceSubscription.count({ where: { providerId: req.userId!, status: "ACTIVE" } }),
       prisma.review.findMany({
         where: { providerId: req.userId! },
-        include: { consumer: { select: { name: true, phone: true } }, booking: { select: { service: { select: { name: true } } } } },
+        include: { consumer: { select: { name: true } }, booking: { select: { service: { select: { name: true } } } } },
         orderBy: { createdAt: "desc" },
         take: 15,
       }),
