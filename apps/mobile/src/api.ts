@@ -1,9 +1,28 @@
 import * as SecureStore from "expo-secure-store";
+import { NativeModules, TurboModuleRegistry } from "react-native";
 import { createApiClient } from "@mydistrict/api-client";
 
 const TOKEN_KEY = "md_access_token";
 const REFRESH_KEY = "md_refresh_token";
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:4000/api/v1";
+
+function resolveApiUrl(): string {
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL;
+  }
+  const turboSourceCode = TurboModuleRegistry.get<{ getConstants?: () => { scriptURL?: string } }>("SourceCode");
+  const scriptURL: string | undefined =
+    turboSourceCode?.getConstants?.()?.scriptURL ??
+    NativeModules?.SourceCode?.scriptURL ??
+    NativeModules?.ExponentConstants?.experienceUrl;
+  const match = scriptURL?.match(/^(?:https?|exp):\/\/([^/:]+)/i);
+  const host = match?.[1];
+  if (host && host !== "localhost" && host !== "127.0.0.1") {
+    return `http://${host}:4000/api/v1`;
+  }
+  return "http://10.0.2.2:4000/api/v1";
+}
+
+export const API_URL = resolveApiUrl();
 export const API_FILES = API_URL.replace(/\/api\/v1\/?$/, "");
 
 let cachedToken: string | null = null;

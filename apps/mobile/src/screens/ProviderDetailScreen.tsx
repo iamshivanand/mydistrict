@@ -12,7 +12,7 @@ import {
   StyleSheet,
 } from "react-native";
 import { api, API_FILES, getTokenSync, ProviderSummary, ReviewItem } from "../api";
-import { ServiceCustomizer } from "../components/ServiceCustomizer";
+import { BookingStepper } from "../components/BookingStepper";
 import {
   getDefaultProfileValues,
   resolveServiceProfile,
@@ -57,6 +57,7 @@ function getUpcomingDates() {
 
 export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogin }: Props) {
   const dates = getUpcomingDates();
+  const [activeTab, setActiveTab] = useState<"book" | "profile" | "reviews">("book");
   const [detail, setDetail] = useState<ProviderSummary>(provider);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [reviewsPage, setReviewsPage] = useState(1);
@@ -288,364 +289,204 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
       <View style={styles.card}>
         <Text style={styles.title}>{detail.displayName}</Text>
         <Text style={styles.rating}>
-          ★ {detail.avgRating?.toFixed?.(1) ?? "0.0"} ({detail.totalReviews ?? 0} reviews)
+          ★ {detail.avgRating?.toFixed?.(1) ?? "0.0"} ({detail.totalReviews ?? 0} reviews) · ⭐ {detail.reliabilityScore ?? 100}% Reliability
         </Text>
         {detail.bio ? <Text style={styles.bio}>{detail.bio}</Text> : null}
-        {detail.showLocation && detail.lat != null && detail.lng != null ? (
-          <TouchableOpacity
-            onPress={() => Linking.openURL(`https://maps.google.com/?q=${detail.lat},${detail.lng}`)}
-            style={styles.mapBtn}
-          >
-            <Text style={styles.mapBtnText}>📍 Open Shop Location in Maps</Text>
-          </TouchableOpacity>
-        ) : null}
       </View>
 
-      <View style={[styles.card, { borderColor: COLORS.primaryBorder, backgroundColor: COLORS.primarySoft }]}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={styles.sectionTitle}>🪪 Verified Skill Card</Text>
-          <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.primary }}>
-            {detail.skillTier === "CERTIFIED_PRO"
-              ? "★ Certified Pro"
-              : detail.skillTier === "WORK_VERIFIED"
-                ? "✓ Work Verified"
-                : "ID Verified"}
-          </Text>
-        </View>
-        <Text style={{ fontSize: 12, color: COLORS.ink2, marginTop: 2 }}>
-          Card ID: {detail.skillCardNumber || `MD-PRO-${detail.id.slice(-6).toUpperCase()}`} · {detail.experienceYears ?? 0}+ yrs exp
-        </Text>
-        {detail.skillHeadline ? (
-          <Text style={{ fontSize: 13.5, fontWeight: "600", color: COLORS.ink, marginTop: 4 }}>
-            {detail.skillHeadline}
-          </Text>
-        ) : null}
-        {(detail.credentials ?? []).length > 0 ? (
-          <View style={{ marginTop: 8, gap: 6 }}>
-            {(detail.credentials ?? []).map((c) => (
-              <View key={c.id} style={{ padding: 8, borderRadius: 8, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}>
-                <Text style={{ fontWeight: "700", fontSize: 13, color: COLORS.ink }}>
-                  {c.type === "PRIOR_WORK" ? "🛠️" : "🎓"} {c.title} ({c.type.replace("_", " ")})
-                </Text>
-                {(c.issuer || c.year) ? (
-                  <Text style={{ fontSize: 12, color: COLORS.muted, marginTop: 2 }}>
-                    {[c.issuer, c.year].filter(Boolean).join(" · ")}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
-          </View>
-        ) : (
-          <Text style={{ fontSize: 12.5, color: COLORS.muted, marginTop: 6 }}>
-            Government ID &amp; KYC verified by MyDistrict.
-          </Text>
-        )}
-        <TouchableOpacity
-          style={{ marginTop: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, alignSelf: "flex-start" }}
-          onPress={() => {
-            const cardCode = detail.skillCardNumber || `MD-PRO-${detail.id.slice(-6).toUpperCase()}`;
-            void Share.share({
-              message: `Check out ${detail.displayName}'s Verified Skill Card on MyDistrict: https://mydistrict.in/card/${cardCode}`,
-            });
+      {/* 3-Tab Segmented Switch */}
+      <View style={styles.tabRow}>
+        {(
+          [
+            { key: "book", label: "Book Service" },
+            { key: "profile", label: "Profile & Plans" },
+            { key: "reviews", label: `Reviews (${reviewsTotal || reviews.length})` },
+          ] as const
+        ).map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.tabPill, active && styles.tabPillActive]}
+              onPress={() => setActiveTab(t.key)}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {activeTab === "book" && (
+        <BookingStepper
+          services={detail.services}
+          serviceId={serviceId}
+          onSelectService={setServiceId}
+          activeService={activeService}
+          serviceDetails={serviceDetails}
+          onChangeServiceDetails={setServiceDetails}
+          selectedAddOns={selectedAddOns}
+          onToggleAddOn={(name) => setSelectedAddOns((m) => ({ ...m, [name]: !m[name] }))}
+          dates={dates}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          slots={slots}
+          slotUnavailableReason={slotUnavailableReason}
+          selectedSlotIso={selectedSlotIso}
+          onSelectSlot={setSelectedSlotIso}
+          savedAddrs={savedAddrs}
+          addressText={addressText}
+          onChangeAddressText={setAddressText}
+          landmark={landmark}
+          onChangeLandmark={setLandmark}
+          pinLat={pinLat}
+          pinLng={pinLng}
+          onOpenLocationPicker={() => setLocModalOpen(true)}
+          isUrgent={isUrgent}
+          onToggleUrgent={() => setIsUrgent((v) => !v)}
+          forFamily={forFamily}
+          onToggleFamily={() => setForFamily((v) => !v)}
+          recipientName={recipientName}
+          onChangeRecipientName={setRecipientName}
+          paymentMode={paymentMode}
+          onChangePaymentMode={setPaymentMode}
+          couponCode={couponCode}
+          onChangeCouponCode={(t) => {
+            setCouponCode(t.toUpperCase());
+            setCouponDiscount(0);
+            setCouponMsg("");
           }}
-        >
-          <Text style={{ fontWeight: "700", fontSize: 12.5, color: COLORS.primary }}>
-            🔗 Share Verified Skill Card
-          </Text>
-        </TouchableOpacity>
-      </View>
+          onApplyCoupon={() => void applyCoupon()}
+          couponDiscount={couponDiscount}
+          couponMsg={couponMsg}
+          finalEstimate={finalEstimate}
+          submitting={submitting}
+          msg={msg}
+          onSubmit={handleBook}
+        />
+      )}
 
-      {flyers.length > 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>📋 Menus &amp; Rate Cards</Text>
-          {flyers.map((f) => (
-            <View key={f.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border }}>
-              <Text style={{ fontWeight: "700", color: COLORS.ink }}>{f.title}</Text>
-              {f.subtitle ? <Text style={{ fontSize: 12, color: COLORS.muted }}>{f.subtitle}</Text> : null}
-              {(Array.isArray(f.items) ? f.items : []).map((it, idx) => (
-                <View key={idx} style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-                  <Text style={{ fontSize: 13, color: COLORS.ink2 }}>{it.name}</Text>
-                  <Text style={{ fontSize: 13, fontWeight: "700", color: COLORS.ink }}>{it.price}</Text>
+      {activeTab === "profile" && (
+        <>
+          <View style={[styles.card, { borderColor: COLORS.primaryBorder, backgroundColor: COLORS.primarySoft }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.sectionTitle}>🪪 Verified Skill Card</Text>
+              <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.primary }}>
+                {detail.skillTier === "CERTIFIED_PRO"
+                  ? "★ Certified Pro"
+                  : detail.skillTier === "WORK_VERIFIED"
+                    ? "✓ Work Verified"
+                    : "ID Verified"}
+              </Text>
+            </View>
+            <Text style={{ fontSize: 12, color: COLORS.ink2, marginTop: 2 }}>
+              Card ID: {detail.skillCardNumber || `MD-PRO-${detail.id.slice(-6).toUpperCase()}`} · {detail.experienceYears ?? 0}+ yrs exp
+            </Text>
+            {detail.skillHeadline ? (
+              <Text style={{ fontSize: 13.5, fontWeight: "600", color: COLORS.ink, marginTop: 4 }}>
+                {detail.skillHeadline}
+              </Text>
+            ) : null}
+            {(detail.credentials ?? []).length > 0 ? (
+              <View style={{ marginTop: 8, gap: 6 }}>
+                {(detail.credentials ?? []).map((c) => (
+                  <View key={c.id} style={{ padding: 8, borderRadius: 8, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}>
+                    <Text style={{ fontWeight: "700", fontSize: 13, color: COLORS.ink }}>
+                      {c.type === "PRIOR_WORK" ? "🛠️" : "🎓"} {c.title} ({c.type.replace("_", " ")})
+                    </Text>
+                    {(c.issuer || c.year) ? (
+                      <Text style={{ fontSize: 12, color: COLORS.muted, marginTop: 2 }}>
+                        {[c.issuer, c.year].filter(Boolean).join(" · ")}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={{ fontSize: 12.5, color: COLORS.muted, marginTop: 6 }}>
+                Government ID &amp; KYC verified by MyDistrict.
+              </Text>
+            )}
+            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <TouchableOpacity
+                style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}
+                onPress={() => {
+                  const cardCode = detail.skillCardNumber || `MD-PRO-${detail.id.slice(-6).toUpperCase()}`;
+                  void Share.share({
+                    message: `Check out ${detail.displayName}'s Verified Skill Card on MyDistrict: https://mydistrict.in/card/${cardCode}`,
+                  });
+                }}
+              >
+                <Text style={{ fontWeight: "700", fontSize: 12.5, color: COLORS.primary }}>
+                  🔗 Share Skill Card
+                </Text>
+              </TouchableOpacity>
+              {detail.showLocation && detail.lat != null && detail.lng != null ? (
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(`https://maps.google.com/?q=${detail.lat},${detail.lng}`)}
+                  style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}
+                >
+                  <Text style={{ fontWeight: "700", fontSize: 12.5, color: COLORS.primary }}>📍 Shop Map</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+
+          {flyers.length > 0 ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>📋 Menus &amp; Rate Cards</Text>
+              {flyers.map((f) => (
+                <View key={f.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+                  <Text style={{ fontWeight: "700", color: COLORS.ink }}>{f.title}</Text>
+                  {f.subtitle ? <Text style={{ fontSize: 12, color: COLORS.muted }}>{f.subtitle}</Text> : null}
+                  {(Array.isArray(f.items) ? f.items : []).map((it, idx) => (
+                    <View key={idx} style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
+                      <Text style={{ fontSize: 13, color: COLORS.ink2 }}>{it.name}</Text>
+                      <Text style={{ fontSize: 13, fontWeight: "700", color: COLORS.ink }}>{it.price}</Text>
+                    </View>
+                  ))}
                 </View>
               ))}
             </View>
-          ))}
-        </View>
-      ) : null}
+          ) : null}
 
-      {plans.length > 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>🔁 Recurring Subscriptions</Text>
-          {subMsg ? <Text style={{ color: COLORS.primary, fontWeight: "600", marginBottom: 8 }}>{subMsg}</Text> : null}
-          {plans.map((p) => (
-            <View key={p.id} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border }}>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={{ fontWeight: "700", color: COLORS.ink }}>{p.title}</Text>
-                <Text style={{ fontSize: 12, color: COLORS.muted }}>{p.cadence} · ₹{p.price}</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.chip, styles.chipActive, { marginRight: 0 }]}
-                onPress={async () => {
-                  if (!getTokenSync()) {
-                    onRequireLogin();
-                    return;
-                  }
-                  const addr = addressText.trim() || "Local District Address";
-                  try {
-                    await api.post("/subscriptions", { planId: p.id, addressText: addr, whatsappOptIn: true });
-                    setSubMsg(`Subscribed to ${p.title}!`);
-                  } catch (e) {
-                    setSubMsg((e as Error).message);
-                  }
-                }}
-              >
-                <Text style={styles.chipTextActive}>Subscribe</Text>
-              </TouchableOpacity>
+          {plans.length > 0 ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>🔁 Recurring Subscriptions</Text>
+              {subMsg ? <Text style={{ color: COLORS.primary, fontWeight: "600", marginBottom: 8 }}>{subMsg}</Text> : null}
+              {plans.map((p) => (
+                <View key={p.id} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={{ fontWeight: "700", color: COLORS.ink }}>{p.title}</Text>
+                    <Text style={{ fontSize: 12, color: COLORS.muted }}>{p.cadence} · ₹{p.price}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.chip, styles.chipActive, { marginRight: 0 }]}
+                    onPress={async () => {
+                      if (!getTokenSync()) {
+                        onRequireLogin();
+                        return;
+                      }
+                      const addr = addressText.trim() || "Local District Address";
+                      try {
+                        await api.post("/subscriptions", { planId: p.id, addressText: addr, whatsappOptIn: true });
+                        setSubMsg(`Subscribed to ${p.title}!`);
+                      } catch (e) {
+                        setSubMsg((e as Error).message);
+                      }
+                    }}
+                  >
+                    <Text style={styles.chipTextActive}>Subscribe</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
             </View>
-          ))}
-        </View>
-      ) : null}
+          ) : null}
+        </>
+      )}
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Book a Service</Text>
-        <Text style={styles.label}>Select Service</Text>
-        {detail.services.map((s) => (
-          <TouchableOpacity
-            key={s.serviceId}
-            style={[styles.option, serviceId === s.serviceId && styles.optionActive]}
-            onPress={() => setServiceId(s.serviceId)}
-          >
-            <Text style={[styles.optionText, serviceId === s.serviceId && styles.optionTextActive]}>
-              {s.service.name} — ₹{s.price}
-            </Text>
-          </TouchableOpacity>
-        ))}
-
-        {activeService ? (
-          <View style={{ marginTop: 8 }}>
-            <ServiceCustomizer
-              categorySlug={activeService.service.category?.slug}
-              categoryName={activeService.service.category?.name}
-              categoryUiConfig={activeService.service.category?.uiConfig ?? null}
-              basePrice={activeService.price}
-              values={serviceDetails}
-              onChange={setServiceDetails}
-            />
-          </View>
-        ) : null}
-
-        {(activeService?.subServices ?? []).length > 0 ? (
-          <View style={{ marginTop: 10 }}>
-            <Text style={styles.label}>Optional Add-Ons</Text>
-            {(activeService?.subServices ?? []).map((sub) => {
-              const checked = Boolean(selectedAddOns[sub.name]);
-              return (
-                <TouchableOpacity
-                  key={sub.name}
-                  style={[styles.option, checked && styles.optionActive, { flexDirection: "row", justifyContent: "space-between" }]}
-                  onPress={() => setSelectedAddOns((m) => ({ ...m, [sub.name]: !checked }))}
-                >
-                  <Text style={[styles.optionText, checked && styles.optionTextActive]}>
-                    {checked ? "☑" : "☐"} {sub.name}
-                  </Text>
-                  <Text style={{ fontWeight: "700", color: COLORS.primary }}>+₹{sub.price}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : null}
-
-        <Text style={styles.label}>Select Date</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
-          {dates.map((d) => (
-            <TouchableOpacity
-              key={d.date}
-              style={[styles.chip, selectedDate === d.date && styles.chipActive]}
-              onPress={() => setSelectedDate(d.date)}
-            >
-              <Text style={[styles.chipText, selectedDate === d.date && styles.chipTextActive]}>
-                {d.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-          <LocationPickerModal
-        visible={locModalOpen}
-        initialLocation={
-          pinLat != null && pinLng != null ? { lat: pinLat, lng: pinLng, addressText } : null
-        }
-        onClose={() => setLocModalOpen(false)}
-        onConfirm={(loc) => {
-          setPinLat(loc.lat);
-          setPinLng(loc.lng);
-          setAddressText(loc.addressText);
-          void setPreferredLocation(loc);
-          setLocModalOpen(false);
-        }}
-      />
-    </ScrollView>
-
-        <Text style={styles.label}>Available Time Slots</Text>
-        {slotUnavailableReason ? (
-          <Text style={styles.unavailableBox}>{slotUnavailableReason}</Text>
-        ) : (
-          <View style={styles.slotGrid}>
-            {slots.map((s) => {
-              const active = selectedSlotIso === s.iso;
-              return (
-                <TouchableOpacity
-                  key={s.hour}
-                  disabled={s.booked}
-                  onPress={() => setSelectedSlotIso(s.iso)}
-                  style={[
-                    styles.slotChip,
-                    active && styles.chipActive,
-                    s.booked && styles.slotDisabled,
-                  ]}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                    {s.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-
-        <Text style={styles.label}>Service Address &amp; Map Pin</Text>
-        <TouchableOpacity
-          style={[styles.chip, { alignSelf: "flex-start", marginBottom: 8, backgroundColor: COLORS.primarySoft, borderColor: COLORS.primaryBorder }]}
-          onPress={() => setLocModalOpen(true)}
-        >
-          <Text style={[styles.chipText, { color: COLORS.primary, fontWeight: "700" }]}>
-            {pinLat != null && pinLng != null
-              ? `📍 Pinned (${pinLat.toFixed(4)}, ${pinLng.toFixed(4)}) · Change`
-              : "📍 Use Current GPS / Pin on Map"}
-          </Text>
-        </TouchableOpacity>
-        {savedAddrs.length > 0 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
-            {savedAddrs.map((a) => (
-              <TouchableOpacity
-                key={a.id}
-                style={styles.chip}
-                onPress={() => setAddressText(a.addressText)}
-              >
-                <Text style={styles.chipText}>📍 {a.label}</Text>
-              </TouchableOpacity>
-            ))}
-            <LocationPickerModal
-        visible={locModalOpen}
-        initialLocation={
-          pinLat != null && pinLng != null ? { lat: pinLat, lng: pinLng, addressText } : null
-        }
-        onClose={() => setLocModalOpen(false)}
-        onConfirm={(loc) => {
-          setPinLat(loc.lat);
-          setPinLng(loc.lng);
-          setAddressText(loc.addressText);
-          void setPreferredLocation(loc);
-          setLocModalOpen(false);
-        }}
-      />
-    </ScrollView>
-        ) : null}
-        <TextInput
-          style={styles.input}
-          value={addressText}
-          onChangeText={setAddressText}
-          placeholder="House no, street, landmark"
-          multiline
-        />
-
-        <Text style={styles.label}>Payment Mode</Text>
-        <View style={styles.payRow}>
-          {(["OFFLINE", "ONLINE"] as const).map((m) => (
-            <TouchableOpacity
-              key={m}
-              style={[styles.payChip, paymentMode === m && styles.payChipActive]}
-              onPress={() => setPaymentMode(m)}
-            >
-              <Text style={[styles.payText, paymentMode === m && styles.payTextActive]}>
-                {m === "OFFLINE" ? "Cash / UPI" : "Pay Online"}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.payRow}>
-          <TouchableOpacity
-            style={[styles.payChip, isUrgent && styles.payChipActive]}
-            onPress={() => setIsUrgent((v) => !v)}
-          >
-            <Text style={[styles.payText, isUrgent && styles.payTextActive]}>🚨 Urgent (2h)</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.payChip, forFamily && styles.payChipActive]}
-            onPress={() => setForFamily((v) => !v)}
-          >
-            <Text style={[styles.payText, forFamily && styles.payTextActive]}>👪 For Family</Text>
-          </TouchableOpacity>
-        </View>
-
-        {forFamily ? (
-          <View style={{ marginBottom: 8 }}>
-            <TextInput
-              style={styles.input}
-              value={recipientName}
-              onChangeText={setRecipientName}
-              placeholder="Family member name"
-            />
-            <Text style={{ fontSize: 11.5, color: "#64748b" }}>
-              🔒 Phone numbers stay private — updates &amp; chat stay inside MyDistrict.
-            </Text>
-          </View>
-        ) : null}
-
-        <Text style={styles.label}>Nearest Landmark (Required)</Text>
-        <TextInput
-          style={styles.input}
-          value={landmark}
-          onChangeText={setLandmark}
-          placeholder="e.g. Near Hanuman Mandir / Sector 4 Tank"
-        />
-
-        <Text style={styles.label}>Promo Coupon</Text>
-        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <TextInput
-            style={[styles.input, { flex: 1, marginBottom: 0 }]}
-            value={couponCode}
-            onChangeText={(t) => {
-              setCouponCode(t.toUpperCase());
-              setCouponDiscount(0);
-              setCouponMsg("");
-            }}
-            placeholder="WELCOME100 / BAREILLY15"
-          />
-          <TouchableOpacity style={[styles.chip, styles.chipActive, { marginRight: 0 }]} onPress={() => void applyCoupon()}>
-            <Text style={styles.chipTextActive}>Apply</Text>
-          </TouchableOpacity>
-        </View>
-        {couponMsg ? (
-          <Text style={{ fontSize: 12, color: couponMsg.startsWith("✓") ? "#15803d" : "#b91c1c", marginTop: 4 }}>
-            {couponMsg}
-          </Text>
-        ) : null}
-
-        {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-
-        <TouchableOpacity
-          style={[styles.bookBtn, Boolean(slotUnavailableReason) && { opacity: 0.5 }]}
-          onPress={handleBook}
-          disabled={submitting || Boolean(slotUnavailableReason)}
-        >
-          {submitting ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.bookBtnText}>Confirm Booking · Est. ₹{finalEstimate}</Text>
-          )}
-        </TouchableOpacity>
-      </View>
-
+      {activeTab === "reviews" && (
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Customer Reviews ({reviewsTotal || reviews.length})</Text>
         {reviews.length === 0 ? (
@@ -691,6 +532,7 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
           </>
         )}
       </View>
+      )}
       <LocationPickerModal
         visible={locModalOpen}
         initialLocation={
@@ -711,6 +553,20 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 12, backgroundColor: COLORS.bg },
+  tabRow: { flexDirection: "row", gap: 6, marginBottom: 12 },
+  tabPill: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+  },
+  tabPillActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  tabText: { fontSize: 12.5, fontWeight: "700", color: COLORS.ink2 },
+  tabTextActive: { color: "#fff" },
   backBtn: { marginBottom: 8 },
   backText: { color: COLORS.primary, fontWeight: "600", fontSize: 15 },
   card: {

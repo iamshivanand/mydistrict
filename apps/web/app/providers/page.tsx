@@ -9,6 +9,7 @@ import { MapView } from "../components/MapView";
 import { VoiceSearchBar } from "../components/VoiceSearchBar";
 import { SkeletonCards } from "../components/SkeletonCards";
 import { ServiceDiscoveryHelper } from "../components/ServiceSpecificUI";
+import { SUPER_CATEGORIES, resolveSuperCategoryId } from "@mydistrict/shared-types";
 
 interface CategoryItem {
   id: string;
@@ -60,6 +61,8 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
   const [list, setList] = useState<ProviderRow[]>([]);
   const [districts, setDistricts] = useState<{ id: string; name: string; slug?: string }[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [superCatId, setSuperCatId] = useState<string>("");
+  const [estimatorOpen, setEstimatorOpen] = useState(false);
   const [categoryId, setCategoryId] = useState(initialParams.categoryId ?? "");
   const [serviceId, setServiceId] = useState(initialParams.serviceId ?? "");
   const [districtId, setDistrictId] = useState(initialParams.districtId ?? "");
@@ -312,7 +315,9 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
             }}
           >
             <option value="">All Categories</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.icon ?? ""} {c.name}</option>)}
+            {(superCatId ? categories.filter((c) => resolveSuperCategoryId(c.slug, c.name) === superCatId) : categories).map((c) => (
+              <option key={c.id} value={c.id}>{c.icon ?? ""} {c.name}</option>
+            ))}
           </select>
           <select
             className="select"
@@ -370,6 +375,64 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
         </div>
       </div>
 
+      {/* 6 Super-Category Filter Tabs */}
+      {categories.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${superCatId === "" && !categoryId ? "" : "btn-outline"}`}
+            onClick={() => {
+              setSuperCatId("");
+              setCategoryId("");
+              setServiceId("");
+            }}
+          >
+            All Categories
+          </button>
+          {SUPER_CATEGORIES.map((sc) => {
+            const active = superCatId === sc.id;
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                className={`btn btn-sm ${active ? "" : "btn-outline"}`}
+                onClick={() => {
+                  const next = active ? "" : sc.id;
+                  setSuperCatId(next);
+                  setCategoryId("");
+                  setServiceId("");
+                }}
+              >
+                {sc.icon} {sc.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {superCatId && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+          {categories
+            .filter((c) => resolveSuperCategoryId(c.slug, c.name) === superCatId)
+            .map((c) => {
+              const active = categoryId === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`btn btn-sm ${active ? "" : "btn-outline"}`}
+                  onClick={() => {
+                    setCategoryId(active ? "" : c.id);
+                    setServiceId("");
+                  }}
+                >
+                  {c.icon ? `${c.icon} ` : ""}{c.name}
+                </button>
+              );
+            })}
+        </div>
+      )}
+
       {showMap && (
         <div className="card" style={{ marginBottom: 18 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -395,12 +458,25 @@ export default function ProvidersPage({ searchParams }: { searchParams: Promise<
       )}
 
       {activeCategory && (
-        <ServiceDiscoveryHelper
-          category={activeCategory}
-          selectedService={selectedService}
-          onFilterUrgent={() => setUrgentOnly((v) => !v)}
-          onFilterCertified={() => setSkillTier((t) => (t === "CERTIFIED_PRO" ? "" : "CERTIFIED_PRO"))}
-        />
+        <div style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setEstimatorOpen((v) => !v)}
+          >
+            {estimatorOpen ? "▲ Hide Quick Rate Estimator" : `🧮 Open Quick Rate Estimator for ${activeCategory.name}`}
+          </button>
+          {estimatorOpen && (
+            <div style={{ marginTop: 10 }}>
+              <ServiceDiscoveryHelper
+                category={activeCategory}
+                selectedService={selectedService}
+                onFilterUrgent={() => setUrgentOnly((v) => !v)}
+                onFilterCertified={() => setSkillTier((t) => (t === "CERTIFIED_PRO" ? "" : "CERTIFIED_PRO"))}
+              />
+            </div>
+          )}
+        </div>
       )}
 
       {activeCategory && (

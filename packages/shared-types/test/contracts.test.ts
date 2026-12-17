@@ -545,5 +545,18 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
 
     const interiorProfile = shared.resolveServiceProfile("interior-false-ceiling", "Interior");
     assert.ok(shared.computeEstimatedTotal(499, interiorProfile, { dimensions: "10x10" }) > 499);
+
+    // 6 Super-Categories grouping
+    assert.equal(shared.SUPER_CATEGORIES.length, 6);
+    const validIds = new Set(shared.SUPER_CATEGORIES.map((g) => g.id));
+    for (const slug of all49Slugs) {
+      const superId = shared.resolveSuperCategoryId(slug, slug);
+      assert.ok(validIds.has(superId), `Invalid super-category for ${slug}`);
+    }
+    const grouped = shared.groupCategoriesBySuper(all49Slugs.map((slug) => ({ slug, name: slug })));
+    const totalGrouped = grouped.reduce((sum, g) => sum + g.items.length, 0);
+    assert.equal(totalGrouped, all49Slugs.length);
+    assert.equal(shared.resolveSuperCategoryId("custom-solar-cleaning", "Solar Panel Repair"), "home-repairs");
+    assert.equal(shared.resolveSuperCategoryId("unknown-cat", "Wedding Band"), "events-pro");
   });
 });

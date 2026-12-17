@@ -10,8 +10,7 @@ import {
   StyleSheet,
 } from "react-native";
 import { api, District, getTokenSync, ProviderSummary } from "../api";
-import { ServiceCustomizer } from "../components/ServiceCustomizer";
-import { getDefaultProfileValues, resolveServiceProfile } from "@mydistrict/shared-types";
+import { SUPER_CATEGORIES, resolveSuperCategoryId } from "@mydistrict/shared-types";
 import {
   getCached,
   getPreferredDistrictId,
@@ -48,12 +47,12 @@ export function BrowseScreen({ onSelectProvider }: Props) {
   const [catHasMore, setCatHasMore] = useState(false);
   const [catLoadingMore, setCatLoadingMore] = useState(false);
   const [districtId, setDistrictId] = useState<string>("");
+  const [superCatId, setSuperCatId] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
   const [urgentOnly, setUrgentOnly] = useState(false);
   const [sortBy, setSortBy] = useState<"rating" | "price_asc" | "price_desc" | "reviews">("rating");
   const [savedOnly, setSavedOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Record<string, boolean>>({});
-  const [serviceDetails, setServiceDetails] = useState<Record<string, unknown>>({});
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -77,7 +76,7 @@ export function BrowseScreen({ onSelectProvider }: Props) {
     try {
       const [dRes, cRes, savedId] = await Promise.all([
         api.get<{ districts: (District & { slug?: string })[] }>("/catalog/districts"),
-        api.get<{ categories: CategoryChip[]; pagination?: PaginationMeta }>("/catalog/categories?page=1&limit=12"),
+        api.get<{ categories: CategoryChip[]; pagination?: PaginationMeta }>("/catalog/categories?page=1&limit=60"),
         getPreferredDistrictId(),
       ]);
       const dRows = dRes.districts ?? [];
@@ -209,15 +208,6 @@ export function BrowseScreen({ onSelectProvider }: Props) {
     loadProviders();
   }, [readyDistrict, districtId, categoryId, urgentOnly, sortBy]);
 
-  useEffect(() => {
-    const cat = categories.find((c) => c.id === categoryId);
-    if (cat) {
-      setServiceDetails(getDefaultProfileValues(resolveServiceProfile(cat.slug, cat.name)));
-    } else {
-      setServiceDetails({});
-    }
-  }, [categoryId, categories]);
-
   async function toggleFavorite(providerId: string) {
     if (!getTokenSync()) return;
     const prev = Boolean(favoriteIds[providerId]);
@@ -301,43 +291,68 @@ export function BrowseScreen({ onSelectProvider }: Props) {
       </ScrollView>
 
       {categories.length > 0 ? (
-        <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipRow}
-          data={categories}
-          keyExtractor={(c) => c.id}
-          onEndReached={() => void loadMoreCategories()}
-          onEndReachedThreshold={0.4}
-          ListHeaderComponent={
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
             <TouchableOpacity
-              style={[styles.chip, categoryId === "" && styles.chipActive]}
-              onPress={() => setCategoryId("")}
+              style={[styles.chip, superCatId === "" && categoryId === "" && styles.chipActive]}
+              onPress={() => {
+                setSuperCatId("");
+                setCategoryId("");
+              }}
             >
-              <Text style={[styles.chipText, categoryId === "" && styles.chipTextActive]}>All Categories</Text>
+              <Text style={[styles.chipText, superCatId === "" && categoryId === "" && styles.chipTextActive]}>
+                All Categories
+              </Text>
             </TouchableOpacity>
-          }
-          renderItem={({ item: c, index }) => {
-            const tone = TONES[index % TONES.length];
-            const active = categoryId === c.id;
-            return (
-              <TouchableOpacity
-                style={[
-                  styles.chip,
-                  { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border, borderWidth: 1 },
-                ]}
-                onPress={() => setCategoryId(active ? "" : c.id)}
-              >
-                <Text style={[styles.chipText, { color: active ? "#ffffff" : tone.text }]}>
-                  {c.icon ? `${c.icon} ` : ""}{c.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          }}
-          ListFooterComponent={
-            catLoadingMore ? <ActivityIndicator size="small" color="#2563eb" style={{ marginHorizontal: 8 }} /> : undefined
-          }
-        />
+            {SUPER_CATEGORIES.map((sc) => {
+              const active = superCatId === sc.id;
+              return (
+                <TouchableOpacity
+                  key={sc.id}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => {
+                    const next = active ? "" : sc.id;
+                    setSuperCatId(next);
+                    setCategoryId("");
+                  }}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {sc.icon} {sc.shortLabel}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {superCatId ? (
+            <FlatList
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.chipRow}
+              data={categories.filter((c) => resolveSuperCategoryId(c.slug, c.name) === superCatId)}
+              keyExtractor={(c) => c.id}
+              onEndReached={() => void loadMoreCategories()}
+              onEndReachedThreshold={0.4}
+              renderItem={({ item: c, index }) => {
+                const tone = TONES[index % TONES.length];
+                const active = categoryId === c.id;
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.chip,
+                      { backgroundColor: active ? COLORS.primary : tone.bg, borderColor: active ? COLORS.primary : tone.border, borderWidth: 1 },
+                    ]}
+                    onPress={() => setCategoryId(active ? "" : c.id)}
+                  >
+                    <Text style={[styles.chipText, { color: active ? "#ffffff" : tone.text }]}>
+                      {c.icon ? `${c.icon} ` : ""}{c.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          ) : null}
+        </>
       ) : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
@@ -364,18 +379,6 @@ export function BrowseScreen({ onSelectProvider }: Props) {
           <Text style={[styles.chipText, savedOnly && styles.chipTextActive]}>❤️ Saved</Text>
         </TouchableOpacity>
       </ScrollView>
-
-      {categoryId ? (
-        <View style={{ marginHorizontal: 14, marginBottom: 8 }}>
-          <ServiceCustomizer
-            compact
-            categorySlug={categories.find((c) => c.id === categoryId)?.slug}
-            categoryName={categories.find((c) => c.id === categoryId)?.name}
-            values={serviceDetails}
-            onChange={setServiceDetails}
-          />
-        </View>
-      ) : null}
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>

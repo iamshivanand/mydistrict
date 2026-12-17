@@ -381,6 +381,7 @@ export function ServiceBookingCustomizer({
   photos = [],
   onPhotosChange,
   savedMeasurements,
+  categorized = false,
 }: {
   categorySlug?: string | null;
   categoryName?: string | null;
@@ -392,7 +393,10 @@ export function ServiceBookingCustomizer({
   photos?: File[];
   onPhotosChange?: (next: File[]) => void;
   savedMeasurements?: Record<string, string | number> | null;
+  categorized?: boolean;
 }) {
+  const [openDrawer, setOpenDrawer] = useState<Record<string, boolean>>({});
+  const toggleDrawer = (k: string) => setOpenDrawer((d) => ({ ...d, [k]: !d[k] }));
   const profile = resolveServiceProfile(categorySlug, categoryName, serviceName);
   const blueprint = resolveServiceBlueprint(categorySlug, categoryName, categoryUiConfig);
 
@@ -448,64 +452,204 @@ export function ServiceBookingCustomizer({
       ))}
 
       {blueprint.modules.partsRateSheet && (
-        <PartsRateSheetModule
-          symptoms={blueprint.symptoms}
-          partsRates={blueprint.partsRates}
-          selectedSymptoms={(value.symptoms as string[] | undefined) ?? []}
-          onSymptomsChange={(symptoms) => patchValue({ symptoms })}
-          accent={profile.accent}
-        />
+        categorized ? (
+          <div style={{ borderRadius: 10, border: `1px solid ${profile.border}`, background: "#ffffff", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("parts")}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5, color: "#0f172a" }}
+            >
+              <span>🔧 Symptoms &amp; Parts Rate Guide</span>
+              <span style={{ color: profile.accent }}>
+                {((value.symptoms as string[] | undefined)?.length ?? 0) > 0 ? `${(value.symptoms as string[]).length} selected · ` : ""}
+                {openDrawer.parts ? "▲" : "▼"}
+              </span>
+            </button>
+            {openDrawer.parts && (
+              <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${profile.border}` }}>
+                <PartsRateSheetModule
+                  symptoms={blueprint.symptoms}
+                  partsRates={blueprint.partsRates}
+                  selectedSymptoms={(value.symptoms as string[] | undefined) ?? []}
+                  onSymptomsChange={(symptoms) => patchValue({ symptoms })}
+                  accent={profile.accent}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <PartsRateSheetModule
+            symptoms={blueprint.symptoms}
+            partsRates={blueprint.partsRates}
+            selectedSymptoms={(value.symptoms as string[] | undefined) ?? []}
+            onSymptomsChange={(symptoms) => patchValue({ symptoms })}
+            accent={profile.accent}
+          />
+        )
       )}
 
       {blueprint.modules.scopeMatrix && (
-        <ScopeMatrixModule
-          title={blueprint.scopeMatrixTitle}
-          items={blueprint.scopeMatrixItems}
-          values={scopeMatrix}
-          onChange={(nextMatrix) => patchValue({ scopeMatrix: nextMatrix })}
-          accent={profile.accent}
-        />
+        categorized ? (
+          <div style={{ borderRadius: 10, border: `1px solid ${profile.border}`, background: "#ffffff", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("scope")}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5, color: "#0f172a" }}
+            >
+              <span>📐 {blueprint.scopeMatrixTitle || "Room / Item Scope"}</span>
+              <span style={{ color: profile.accent }}>
+                {matrixSub > 0 ? `+₹${matrixSub} · ` : ""}{openDrawer.scope ? "▲" : "▼"}
+              </span>
+            </button>
+            {openDrawer.scope && (
+              <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${profile.border}` }}>
+                <ScopeMatrixModule
+                  title={blueprint.scopeMatrixTitle}
+                  items={blueprint.scopeMatrixItems}
+                  values={scopeMatrix}
+                  onChange={(nextMatrix) => patchValue({ scopeMatrix: nextMatrix })}
+                  accent={profile.accent}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <ScopeMatrixModule
+            title={blueprint.scopeMatrixTitle}
+            items={blueprint.scopeMatrixItems}
+            values={scopeMatrix}
+            onChange={(nextMatrix) => patchValue({ scopeMatrix: nextMatrix })}
+            accent={profile.accent}
+          />
+        )
       )}
 
-      {blueprint.modules.routeAccess && (
-        <RouteAccessModule
-          config={blueprint.routeConfig}
-          value={(value.route as RouteAccessValue | undefined) ?? {}}
-          onChange={(route) => patchValue({ route })}
-          itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
-        />
+      {(blueprint.modules.routeAccess || blueprint.modules.schedulePlanner || blueprint.overlay !== "none") && (
+        categorized ? (
+          <div style={{ borderRadius: 10, border: `1px solid ${profile.border}`, background: "#ffffff", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("extras")}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5, color: "#0f172a" }}
+            >
+              <span>🚚 Access, Schedule &amp; Specifics</span>
+              <span style={{ color: profile.accent }}>{openDrawer.extras ? "▲" : "▼"}</span>
+            </button>
+            {openDrawer.extras && (
+              <div style={{ padding: "8px 12px 12px", borderTop: `1px solid ${profile.border}`, display: "grid", gap: 10 }}>
+                {blueprint.modules.routeAccess && (
+                  <RouteAccessModule
+                    config={blueprint.routeConfig}
+                    value={(value.route as RouteAccessValue | undefined) ?? {}}
+                    onChange={(route) => patchValue({ route })}
+                    itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+                  />
+                )}
+                {blueprint.modules.schedulePlanner && (
+                  <SchedulePlannerModule
+                    mode={blueprint.scheduleMode}
+                    value={(value.schedule as SchedulePlannerValue | undefined) ?? {}}
+                    onChange={(schedule) => patchValue({ schedule })}
+                    accent={profile.accent}
+                  />
+                )}
+                <ServiceOverlayPanel
+                  overlay={blueprint.overlay}
+                  value={value}
+                  onChange={(nextOverlay) => patchValue(nextOverlay)}
+                  savedMeasurements={savedMeasurements}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {blueprint.modules.routeAccess && (
+              <RouteAccessModule
+                config={blueprint.routeConfig}
+                value={(value.route as RouteAccessValue | undefined) ?? {}}
+                onChange={(route) => patchValue({ route })}
+                itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+              />
+            )}
+            {blueprint.modules.schedulePlanner && (
+              <SchedulePlannerModule
+                mode={blueprint.scheduleMode}
+                value={(value.schedule as SchedulePlannerValue | undefined) ?? {}}
+                onChange={(schedule) => patchValue({ schedule })}
+                accent={profile.accent}
+              />
+            )}
+            <ServiceOverlayPanel
+              overlay={blueprint.overlay}
+              value={value}
+              onChange={(nextOverlay) => patchValue(nextOverlay)}
+              savedMeasurements={savedMeasurements}
+            />
+          </>
+        )
       )}
-
-      {blueprint.modules.schedulePlanner && (
-        <SchedulePlannerModule
-          mode={blueprint.scheduleMode}
-          value={(value.schedule as SchedulePlannerValue | undefined) ?? {}}
-          onChange={(schedule) => patchValue({ schedule })}
-          accent={profile.accent}
-        />
-      )}
-
-      <ServiceOverlayPanel
-        overlay={blueprint.overlay}
-        value={value}
-        onChange={(nextOverlay) => patchValue(nextOverlay)}
-        savedMeasurements={savedMeasurements}
-      />
 
       {blueprint.modules.photoCapture && onPhotosChange && (
-        <PhotoCaptureModule
-          prompt={blueprint.photoPrompt}
-          files={photos}
-          onChange={onPhotosChange}
-          accent={profile.accent}
-        />
+        categorized ? (
+          <div style={{ borderRadius: 10, border: `1px solid ${profile.border}`, background: "#ffffff", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("photos")}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5, color: "#0f172a" }}
+            >
+              <span>📷 Upload Issue Photos (Optional)</span>
+              <span style={{ color: profile.accent }}>
+                {photos.length > 0 ? `${photos.length} attached · ` : ""}{openDrawer.photos ? "▲" : "▼"}
+              </span>
+            </button>
+            {openDrawer.photos && (
+              <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${profile.border}` }}>
+                <PhotoCaptureModule
+                  prompt={blueprint.photoPrompt}
+                  files={photos}
+                  onChange={onPhotosChange}
+                  accent={profile.accent}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <PhotoCaptureModule
+            prompt={blueprint.photoPrompt}
+            files={photos}
+            onChange={onPhotosChange}
+            accent={profile.accent}
+          />
+        )
       )}
 
       {blueprint.modules.responsibilityChecklist && (
-        <ResponsibilityChecklistModule
-          providerBrings={blueprint.providerBrings}
-          customerArranges={blueprint.customerArranges}
-        />
+        categorized ? (
+          <div style={{ borderRadius: 10, border: `1px solid ${profile.border}`, background: "#ffffff", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("prep")}
+              style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12.5, color: "#0f172a" }}
+            >
+              <span>📋 What Pro Brings &amp; Prep Checklist</span>
+              <span style={{ color: profile.accent }}>{openDrawer.prep ? "▲" : "▼"}</span>
+            </button>
+            {openDrawer.prep && (
+              <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${profile.border}` }}>
+                <ResponsibilityChecklistModule
+                  providerBrings={blueprint.providerBrings}
+                  customerArranges={blueprint.customerArranges}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <ResponsibilityChecklistModule
+            providerBrings={blueprint.providerBrings}
+            customerArranges={blueprint.customerArranges}
+          />
+        )
       )}
     </div>
   );

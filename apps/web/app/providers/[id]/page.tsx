@@ -5,7 +5,8 @@ import { SkillCard, type SkillCredentialItem } from "../../components/SkillCard"
 import { ProviderSubscriptions } from "../../components/ProviderSubscriptions";
 import { MapView } from "../../components/MapView";
 import { SkeletonCards } from "../../components/SkeletonCards";
-import { ServiceBookingCustomizer, type ServiceSpecs } from "../../components/ServiceSpecificUI";
+import { type ServiceSpecs } from "../../components/ServiceSpecificUI";
+import { BookingWizard, type WizardFormState } from "../../components/BookingWizard";
 import { useInfiniteScroll } from "../../../lib/useInfiniteScroll";
 
 interface SlotItem {
@@ -77,6 +78,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
   const [reviewsHasMore, setReviewsHasMore] = useState(false);
   const [reviewsTotal, setReviewsTotal] = useState(0);
   const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
+  const [profileTab, setProfileTab] = useState<"overview" | "plans" | "reviews">("overview");
 
   const [dateStr, setDateStr] = useState(tomorrowDateStr());
   const [slots, setSlots] = useState<SlotItem[]>([]);
@@ -86,14 +88,14 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
   });
   const [savedAddrs, setSavedAddrs] = useState<SavedAddr[]>([]);
   const [forFamily, setForFamily] = useState(false);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<WizardFormState>({
     serviceId: "",
     scheduledAt: "",
     addressText: "",
     landmark: "",
-    lat: undefined as number | undefined,
-    lng: undefined as number | undefined,
-    paymentMode: "OFFLINE" as "ONLINE" | "OFFLINE",
+    lat: undefined,
+    lng: undefined,
+    paymentMode: "OFFLINE",
     isUrgent: false,
     recipientName: "",
   });
@@ -332,91 +334,75 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
             </div>
           </div>
 
-          <SkillCard provider={data.provider} />
+          {/* 3-Tab Profile Switch */}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {(
+              [
+                { key: "overview", label: "🪪 Overview & Skill Card" },
+                { key: "plans", label: "👥 Team & Plans" },
+                { key: "reviews", label: `⭐ Reviews (${reviewsTotal || data.reviews.length})` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`btn btn-sm ${profileTab === t.key ? "" : "btn-outline"}`}
+                onClick={() => setProfileTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-          {(data.provider.subServices ?? []).length > 0 && (
+          {profileTab === "overview" && (
+            <>
+              <SkillCard provider={data.provider} />
+              {data.provider.showLocation && data.provider.lat != null && data.provider.lng != null && (
+                <div className="card" style={{ display: "grid", gap: 10 }}>
+                  <h3 style={{ margin: 0 }}>📍 Provider Location</h3>
+                  <MapView
+                    markers={[
+                      {
+                        id: data.provider.id,
+                        lat: data.provider.lat,
+                        lng: data.provider.lng,
+                        title: data.provider.displayName,
+                        subtitle: data.provider.bio?.slice(0, 60),
+                      },
+                    ]}
+                    zoom={14}
+                    height={240}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {profileTab === "plans" && (
+            <>
+              {(data.provider.staff ?? []).length > 0 && (
+                <div className="card">
+                  <h3 style={{ margin: "0 0 10px" }}>👥 Verified Team Technicians</h3>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {(data.provider.staff ?? []).map((st) => (
+                      <span key={st.id} className="pill pill-blue">
+                        👤 {st.name}{st.roleTitle ? ` · ${st.roleTitle}` : ""}{st.onLeave ? " (On Leave)" : ""}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <ProviderSubscriptions providerId={data.provider.id} />
+              {(data.provider.staff ?? []).length === 0 && (
+                <div className="card" style={{ color: "#64748b", fontSize: 13.5 }}>
+                  Active subscription plans (if any) are shown above.
+                </div>
+              )}
+            </>
+          )}
+
+          {profileTab === "reviews" && (
             <div className="card">
-              <h3 style={{ margin: "0 0 6px" }}>🧾 Add-On &amp; Sub-Service Rate Card</h3>
-              <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "#64748b" }}>
-                Check any add-ons below to include them in your booking request.
-              </p>
-              <div style={{ display: "grid", gap: 8 }}>
-                {(data.provider.subServices ?? []).map((sub) => {
-                  const checked = selectedAddOnIds.includes(sub.id);
-                  return (
-                    <label
-                      key={sub.id}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        padding: "8px 12px",
-                        borderRadius: 10,
-                        background: checked ? "#eff6ff" : "#f8fafc",
-                        border: checked ? "1.5px solid #2563eb" : "1px solid var(--border)",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedAddOnIds((prev) =>
-                              prev.includes(sub.id) ? prev.filter((x) => x !== sub.id) : [...prev, sub.id]
-                            )
-                          }
-                        />
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>{sub.name}</div>
-                          {sub.description && <div style={{ fontSize: 12, color: "#64748b" }}>{sub.description}</div>}
-                        </div>
-                      </div>
-                      <strong style={{ color: "#2563eb", whiteSpace: "nowrap" }}>
-                        ₹{sub.price} / {sub.unit}
-                      </strong>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {(data.provider.staff ?? []).length > 0 && (
-            <div className="card">
-              <h3 style={{ margin: "0 0 10px" }}>👥 Verified Team Technicians</h3>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {(data.provider.staff ?? []).map((st) => (
-                  <span key={st.id} className="pill pill-blue">
-                    👤 {st.name}{st.roleTitle ? ` · ${st.roleTitle}` : ""}{st.onLeave ? " (On Leave)" : ""}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {data.provider.showLocation && data.provider.lat != null && data.provider.lng != null && (
-            <div className="card" style={{ display: "grid", gap: 10 }}>
-              <h3 style={{ margin: 0 }}>📍 Provider Location</h3>
-              <MapView
-                markers={[
-                  {
-                    id: data.provider.id,
-                    lat: data.provider.lat,
-                    lng: data.provider.lng,
-                    title: data.provider.displayName,
-                    subtitle: data.provider.bio?.slice(0, 60),
-                  },
-                ]}
-                zoom={14}
-                height={240}
-              />
-            </div>
-          )}
-
-          <ProviderSubscriptions providerId={data.provider.id} />
-
-          <div className="card">
             <h3 style={{ margin: "0 0 12px" }}>Customer Reviews ({reviewsTotal || data.reviews.length})</h3>
             {data.reviews.length === 0 ? (
               <p style={{ color: "#64748b", margin: 0 }}>No reviews yet.</p>
@@ -450,233 +436,44 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
                 )}
               </>
             )}
-          </div>
+            </div>
+          )}
         </div>
 
-        <div className="card" style={{ position: "sticky", top: 84 }}>
-          <h3 style={{ margin: "0 0 14px" }}>Book a Service</h3>
-          <form onSubmit={book} style={{ display: "grid", gap: 12 }}>
-            <div>
-              <label className="field-label">Service</label>
-              <select className="select" required value={form.serviceId} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
-                <option value="">Choose service</option>
-                {data.provider.services.map((s) => (
-                  <option key={s.serviceId} value={s.serviceId}>
-                    {s.service.isCustom ? "✨ " : ""}{s.service.name} — ₹{s.price}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {(() => {
-              const chosen = data.provider.services.find((s) => s.serviceId === form.serviceId);
-              if (!chosen) return null;
-              return (
-                <ServiceBookingCustomizer
-                  categorySlug={chosen.service.category?.slug}
-                  categoryName={chosen.service.category?.name}
-                  categoryUiConfig={chosen.service.category?.uiConfig ?? null}
-                  serviceName={chosen.service.name}
-                  basePrice={chosen.price}
-                  value={serviceDetails}
-                  onChange={setServiceDetails}
-                  photos={bookingPhotos}
-                  onPhotosChange={setBookingPhotos}
-                  savedMeasurements={savedMeasurements}
-                />
-              );
-            })()}
-
-            <div>
-              <label className="field-label">Select Date</label>
-              <input
-                className="input"
-                type="date"
-                min={new Date().toISOString().slice(0, 10)}
-                value={dateStr}
-                onChange={(e) => setDateStr(e.target.value)}
-                required
-              />
-            </div>
-
-            <div>
-              <label className="field-label">Available Time Slots</label>
-              {!slotInfo.available ? (
-                <div className="alert alert-err" style={{ marginTop: 4 }}>
-                  {slotInfo.onLeave
-                    ? `Provider is on leave on ${dateStr}${slotInfo.reason ? ` (${slotInfo.reason})` : ""}.`
-                    : slotInfo.reason || "Provider is unavailable on this date."}
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {slots.map((s) => {
-                    const selected = form.scheduledAt === s.iso;
-                    return (
-                      <button
-                        key={s.hour}
-                        type="button"
-                        disabled={s.booked}
-                        onClick={() => setForm({ ...form, scheduledAt: s.iso })}
-                        className={`btn btn-sm ${selected ? "" : "btn-outline"}`}
-                        style={{ opacity: s.booked ? 0.4 : 1 }}
-                      >
-                        {s.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="field-label">Service Address</label>
-              {savedAddrs.length > 0 && (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
-                  {savedAddrs.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      onClick={() => setForm({ ...form, addressText: a.addressText })}
-                    >
-                      📍 {a.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <input
-                className="input"
-                required
-                placeholder="House no, street, mohalla"
-                value={form.addressText}
-                onChange={(e) => setForm({ ...form, addressText: e.target.value })}
-              />
-            </div>
-
-            <div>
-              <label className="field-label">Nearest Landmark (Required for Mohalla Accuracy)</label>
-              <input
-                className="input"
-                required
-                placeholder="e.g. Near Hanuman Mandir / Sector 4 Water Tank"
-                value={form.landmark}
-                onChange={(e) => setForm({ ...form, landmark: e.target.value })}
-              />
-            </div>
-
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <label className="field-label" style={{ margin: 0 }}>Pin Exact Location (Optional)</label>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  style={{ fontSize: 11.5, padding: "4px 8px" }}
-                  onClick={() => {
-                    if (typeof navigator !== "undefined" && navigator.geolocation) {
-                      navigator.geolocation.getCurrentPosition(
-                        (pos) => setForm((f) => ({ ...f, lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) })),
-                        () => setMsg("Could not read GPS location. Tap the map below to drop a pin.")
-                      );
-                    }
-                  }}
-                >
-                  📍 Use My GPS
-                </button>
-              </div>
-              <MapView
-                height={150}
-                zoom={13}
-                center={form.lat && form.lng ? [form.lat, form.lng] : data.provider.lat && data.provider.lng ? [data.provider.lat, data.provider.lng] : [28.367, 79.4304]}
-                markers={form.lat && form.lng ? [{ id: "pin", lat: form.lat, lng: form.lng, title: "Booking Pin" }] : []}
-                onPickLocation={(lat, lng) => setForm((f) => ({ ...f, lat, lng }))}
-              />
-              {form.lat && form.lng && (
-                <div style={{ fontSize: 11.5, color: "#15803d", marginTop: 4 }}>
-                  ✓ Pinned: {form.lat.toFixed(4)}, {form.lng.toFixed(4)}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="field-label">Payment Mode</label>
-              <select className="select" value={form.paymentMode} onChange={(e) => setForm({ ...form, paymentMode: e.target.value as never })}>
-                <option value="OFFLINE">Cash / UPI to provider</option>
-                <option value="ONLINE">Pay online (Razorpay)</option>
-              </select>
-            </div>
-
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={form.isUrgent}
-                onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
-              />
-              <span>🚨 Urgent / 2-Hour Express Dispatch</span>
-            </label>
-
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={forFamily}
-                onChange={(e) => setForFamily(e.target.checked)}
-              />
-              <span>👪 Book for Parents / Family Member</span>
-            </label>
-
-            {forFamily && (
-              <div style={{ display: "grid", gap: 8, padding: 10, borderRadius: 10, background: "#f8fafc", border: "1px solid var(--border)" }}>
-                <input
-                  className="input"
-                  placeholder="Family member name (e.g. Father / Mrs. Verma)"
-                  value={form.recipientName}
-                  onChange={(e) => setForm({ ...form, recipientName: e.target.value })}
-                />
-                <div style={{ fontSize: 11.5, color: "#64748b" }}>
-                  🔒 Phone numbers are kept private — updates &amp; chat stay inside MyDistrict.
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="field-label">Coupon Code (try WELCOME100)</label>
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  className="input"
-                  placeholder="Enter coupon code"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                />
-                <button type="button" className="btn btn-outline btn-sm" onClick={applyCoupon}>
-                  Apply
-                </button>
-              </div>
-              {couponInfo && (
-                <div style={{ fontSize: 12, color: "#15803d", fontWeight: 700, marginTop: 4 }}>
-                  ✓ {couponInfo.code} applied (-₹{couponInfo.discountAmount})
-                </div>
-              )}
-              {couponErr && (
-                <div style={{ fontSize: 12, color: "#dc2626", marginTop: 4 }}>{couponErr}</div>
-              )}
-            </div>
-
-            {walletBalance > 0 && (
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-                <input type="checkbox" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} />
-                <span>💰 Use Wallet Balance (₹{walletBalance} available, up to 50% off)</span>
-              </label>
-            )}
-
-            <div style={{ fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "8px 10px", borderRadius: 8 }}>
-              🛡️ Includes <strong>7-Day Workmanship Warranty</strong> &amp; pre-work estimate approval.<br />
-              🔒 <strong>Privacy First:</strong> All conversations happen inside MyDistrict chat — phone numbers are never shared.
-            </div>
-            <button type="submit" className="btn" style={{ width: "100%" }} disabled={!slotInfo.available}>
-              Confirm Booking
-            </button>
-          </form>
-          {msg && <div className="alert">{msg}</div>}
-        </div>
+        <BookingWizard
+          services={data.provider.services}
+          subServices={data.provider.subServices ?? []}
+          selectedAddOnIds={selectedAddOnIds}
+          onToggleAddOn={(subId) =>
+            setSelectedAddOnIds((prev) => (prev.includes(subId) ? prev.filter((x) => x !== subId) : [...prev, subId]))
+          }
+          form={form}
+          onChangeForm={setForm}
+          serviceDetails={serviceDetails}
+          onChangeServiceDetails={setServiceDetails}
+          bookingPhotos={bookingPhotos}
+          onPhotosChange={setBookingPhotos}
+          savedMeasurements={savedMeasurements}
+          dateStr={dateStr}
+          onChangeDateStr={setDateStr}
+          slots={slots}
+          slotInfo={slotInfo}
+          savedAddrs={savedAddrs}
+          providerLat={data.provider.lat}
+          providerLng={data.provider.lng}
+          forFamily={forFamily}
+          onToggleForFamily={setForFamily}
+          couponCode={couponCode}
+          onChangeCouponCode={setCouponCode}
+          onApplyCoupon={() => void applyCoupon()}
+          couponInfo={couponInfo}
+          couponErr={couponErr}
+          walletBalance={walletBalance}
+          useWallet={useWallet}
+          onToggleUseWallet={setUseWallet}
+          msg={msg}
+          onSubmit={book}
+        />
       </div>
     </div>
   );

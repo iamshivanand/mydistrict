@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { View, Text, TouchableOpacity, TextInput, StyleSheet } from "react-native";
 import {
   resolveServiceProfile,
@@ -25,6 +25,7 @@ interface Props {
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
   compact?: boolean;
+  categorized?: boolean;
 }
 
 function toScalars(v: Record<string, unknown>): Record<string, string | number | boolean> {
@@ -43,7 +44,10 @@ export function ServiceCustomizer({
   values,
   onChange,
   compact = false,
+  categorized = false,
 }: Props) {
+  const [openDrawer, setOpenDrawer] = useState<Record<string, boolean>>({});
+  const toggleDrawer = (key: string) => setOpenDrawer((d) => ({ ...d, [key]: !d[key] }));
   const profile: ServiceUiProfile = useMemo(
     () => resolveServiceProfile(categorySlug, categoryName),
     [categorySlug, categoryName]
@@ -185,46 +189,148 @@ export function ServiceCustomizer({
       {!compact && (
         <View style={{ gap: 8, marginTop: 4 }}>
           {blueprint.modules.partsRateSheet && (
-            <MobilePartsRateSheet
-              symptoms={blueprint.symptoms}
-              partsRates={blueprint.partsRates}
-              selectedSymptoms={(values.symptoms as string[] | undefined) ?? []}
-              onSymptomsChange={(symptoms) => setField("symptoms", symptoms)}
-            />
+            categorized ? (
+              <View style={styles.drawer}>
+                <TouchableOpacity style={styles.drawerBtn} onPress={() => toggleDrawer("parts")}>
+                  <Text style={styles.drawerTitle}>🔧 Symptoms &amp; Parts Rate Guide</Text>
+                  <Text style={styles.drawerMeta}>
+                    {((values.symptoms as string[] | undefined)?.length ?? 0) > 0
+                      ? `${(values.symptoms as string[]).length} selected · `
+                      : ""}
+                    {openDrawer.parts ? "▲" : "▼"}
+                  </Text>
+                </TouchableOpacity>
+                {openDrawer.parts && (
+                  <View style={styles.drawerBody}>
+                    <MobilePartsRateSheet
+                      symptoms={blueprint.symptoms}
+                      partsRates={blueprint.partsRates}
+                      selectedSymptoms={(values.symptoms as string[] | undefined) ?? []}
+                      onSymptomsChange={(symptoms) => setField("symptoms", symptoms)}
+                    />
+                  </View>
+                )}
+              </View>
+            ) : (
+              <MobilePartsRateSheet
+                symptoms={blueprint.symptoms}
+                partsRates={blueprint.partsRates}
+                selectedSymptoms={(values.symptoms as string[] | undefined) ?? []}
+                onSymptomsChange={(symptoms) => setField("symptoms", symptoms)}
+              />
+            )
           )}
           {blueprint.modules.scopeMatrix && (
-            <MobileScopeMatrix
-              title={blueprint.scopeMatrixTitle}
-              items={blueprint.scopeMatrixItems}
-              values={scopeMatrix}
-              onChange={(nextMatrix) => setField("scopeMatrix", nextMatrix)}
-            />
+            categorized ? (
+              <View style={styles.drawer}>
+                <TouchableOpacity style={styles.drawerBtn} onPress={() => toggleDrawer("scope")}>
+                  <Text style={styles.drawerTitle}>📐 {blueprint.scopeMatrixTitle || "Room / Item Scope"}</Text>
+                  <Text style={styles.drawerMeta}>
+                    {computeMatrixSubtotal(blueprint, scopeMatrix) > 0
+                      ? `+₹${computeMatrixSubtotal(blueprint, scopeMatrix)} · `
+                      : ""}
+                    {openDrawer.scope ? "▲" : "▼"}
+                  </Text>
+                </TouchableOpacity>
+                {openDrawer.scope && (
+                  <View style={styles.drawerBody}>
+                    <MobileScopeMatrix
+                      title={blueprint.scopeMatrixTitle}
+                      items={blueprint.scopeMatrixItems}
+                      values={scopeMatrix}
+                      onChange={(nextMatrix) => setField("scopeMatrix", nextMatrix)}
+                    />
+                  </View>
+                )}
+              </View>
+            ) : (
+              <MobileScopeMatrix
+                title={blueprint.scopeMatrixTitle}
+                items={blueprint.scopeMatrixItems}
+                values={scopeMatrix}
+                onChange={(nextMatrix) => setField("scopeMatrix", nextMatrix)}
+              />
+            )
           )}
-          {blueprint.modules.routeAccess && (
-            <MobileRouteAccess
-              config={blueprint.routeConfig}
-              value={(values.route as Record<string, unknown> | undefined) ?? {}}
-              onChange={(route) => setField("route", route)}
-              itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
-            />
+          {(blueprint.modules.routeAccess || blueprint.modules.schedulePlanner || blueprint.overlay !== "none") && (
+            categorized ? (
+              <View style={styles.drawer}>
+                <TouchableOpacity style={styles.drawerBtn} onPress={() => toggleDrawer("extras")}>
+                  <Text style={styles.drawerTitle}>🚚 Access, Schedule &amp; Specifics</Text>
+                  <Text style={styles.drawerMeta}>{openDrawer.extras ? "▲" : "▼"}</Text>
+                </TouchableOpacity>
+                {openDrawer.extras && (
+                  <View style={styles.drawerBody}>
+                    {blueprint.modules.routeAccess && (
+                      <MobileRouteAccess
+                        config={blueprint.routeConfig}
+                        value={(values.route as Record<string, unknown> | undefined) ?? {}}
+                        onChange={(route) => setField("route", route)}
+                        itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+                      />
+                    )}
+                    {blueprint.modules.schedulePlanner && (
+                      <MobileSchedulePlanner
+                        mode={blueprint.scheduleMode}
+                        value={(values.schedule as Record<string, unknown> | undefined) ?? {}}
+                        onChange={(schedule) => setField("schedule", schedule)}
+                      />
+                    )}
+                    <MobileServiceOverlay
+                      overlay={blueprint.overlay}
+                      value={values}
+                      onChange={(next) => onChange(next)}
+                    />
+                  </View>
+                )}
+              </View>
+            ) : (
+              <>
+                {blueprint.modules.routeAccess && (
+                  <MobileRouteAccess
+                    config={blueprint.routeConfig}
+                    value={(values.route as Record<string, unknown> | undefined) ?? {}}
+                    onChange={(route) => setField("route", route)}
+                    itemCount={Object.values(scopeMatrix).reduce((s, n) => s + (Number(n) || 0), 0)}
+                  />
+                )}
+                {blueprint.modules.schedulePlanner && (
+                  <MobileSchedulePlanner
+                    mode={blueprint.scheduleMode}
+                    value={(values.schedule as Record<string, unknown> | undefined) ?? {}}
+                    onChange={(schedule) => setField("schedule", schedule)}
+                  />
+                )}
+                <MobileServiceOverlay
+                  overlay={blueprint.overlay}
+                  value={values}
+                  onChange={(next) => onChange(next)}
+                />
+              </>
+            )
           )}
-          {blueprint.modules.schedulePlanner && (
-            <MobileSchedulePlanner
-              mode={blueprint.scheduleMode}
-              value={(values.schedule as Record<string, unknown> | undefined) ?? {}}
-              onChange={(schedule) => setField("schedule", schedule)}
-            />
-          )}
-          <MobileServiceOverlay
-            overlay={blueprint.overlay}
-            value={values}
-            onChange={(next) => onChange(next)}
-          />
           {blueprint.modules.responsibilityChecklist && (
-            <MobileResponsibilityChecklist
-              providerBrings={blueprint.providerBrings}
-              customerArranges={blueprint.customerArranges}
-            />
+            categorized ? (
+              <View style={styles.drawer}>
+                <TouchableOpacity style={styles.drawerBtn} onPress={() => toggleDrawer("prep")}>
+                  <Text style={styles.drawerTitle}>📋 What Pro Brings &amp; Prep Checklist</Text>
+                  <Text style={styles.drawerMeta}>{openDrawer.prep ? "▲" : "▼"}</Text>
+                </TouchableOpacity>
+                {openDrawer.prep && (
+                  <View style={styles.drawerBody}>
+                    <MobileResponsibilityChecklist
+                      providerBrings={blueprint.providerBrings}
+                      customerArranges={blueprint.customerArranges}
+                    />
+                  </View>
+                )}
+              </View>
+            ) : (
+              <MobileResponsibilityChecklist
+                providerBrings={blueprint.providerBrings}
+                customerArranges={blueprint.customerArranges}
+              />
+            )
           )}
         </View>
       )}
@@ -298,4 +404,21 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     fontSize: 13,
   },
+  drawer: {
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    overflow: "hidden",
+  },
+  drawerBtn: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  drawerTitle: { fontSize: 12.5, fontWeight: "700", color: COLORS.ink, flex: 1 },
+  drawerMeta: { fontSize: 11.5, fontWeight: "700", color: COLORS.primary, marginLeft: 8 },
+  drawerBody: { paddingHorizontal: 10, paddingBottom: 10, borderTopWidth: 1, borderTopColor: COLORS.border },
 });
