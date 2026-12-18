@@ -606,5 +606,34 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
         durationDays: 90,
       })
     );
+
+    // Home Maintenance Logbook
+    const now = new Date("2026-12-18T00:00:00Z");
+    const logbook = shared.computeMaintenanceLogbook(
+      [
+        {
+          id: "b-old-ac",
+          scheduledAt: "2026-01-01T10:00:00Z",
+          serviceName: "Split AC Foam Jet",
+          categorySlug: "ac-service-repair",
+          providerId: "prov-1",
+          providerName: "CoolZone AC",
+        },
+        {
+          id: "b-new-ro",
+          scheduledAt: "2026-08-28T10:00:00Z",
+          serviceName: "RO Filter Service",
+          categorySlug: "ro-water-purifier",
+          providerId: "prov-2",
+          providerName: "PureWater Tech",
+        },
+      ],
+      now
+    );
+    assert.equal(logbook.length, 2);
+    assert.equal(logbook[0].categorySlug, "ac-service-repair");
+    assert.equal(logbook[0].urgency, "OVERDUE");
+    assert.equal(logbook[1].categorySlug, "ro-water-purifier");
+    assert.equal(logbook[1].urgency, "DUE_SOON");
   });
 });

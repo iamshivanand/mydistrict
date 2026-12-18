@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../utils/db";
-import { CreateBookingSchema, ReviewReplySchema, ReviewSchema, CallSignalSchema, computeCartBundlePricing } from "@mydistrict/shared-types";
+import { CreateBookingSchema, ReviewReplySchema, ReviewSchema, CallSignalSchema, computeCartBundlePricing, computeMaintenanceLogbook } from "@mydistrict/shared-types";
 import { requireAuth } from "../middleware/auth";
 import { validate } from "../middleware/validate";
 import { parseMultipartForm, parseAudioUpload, publicFileUrl } from "../middleware/upload";
@@ -117,6 +117,44 @@ const TRANSITIONS: Record<string, string[]> = {
 };
 
 export default async function bookingRoutes(app: FastifyInstance) {
+  // Home Maintenance Logbook & Repeat Reminders
+  app.get("/maintenance-logbook", { preHandler: [requireAuth] }, async (req) => {
+    const [completed, activePass] = await Promise.all([
+      prisma.booking.findMany({
+        where: { consumerId: req.userId!, status: "COMPLETED" },
+        orderBy: { updatedAt: "desc" },
+        take: 40,
+        include: {
+          service: { include: { category: { select: { slug: true } } } },
+          provider: { select: { id: true, name: true, providerProfile: { select: { id: true, displayName: true } } } },
+        },
+      }),
+      prisma.userCarePass.findFirst({
+        where: { userId: req.userId!, status: "ACTIVE", expiresAt: { gt: new Date() } },
+        orderBy: { expiresAt: "desc" },
+        select: { freeInspectionsLeft: true },
+      }),
+    ]);
+
+    const items = computeMaintenanceLogbook(
+      completed.map((b) => ({
+        id: b.id,
+        scheduledAt: b.scheduledAt,
+        updatedAt: b.updatedAt,
+        serviceName: b.service.name,
+        categorySlug: b.service.category?.slug ?? null,
+        providerId: b.provider.providerProfile?.id ?? b.providerId,
+        providerName: b.provider.providerProfile?.displayName ?? b.provider.name ?? "Verified Pro",
+      }))
+    );
+
+    return {
+      items,
+      dueSoonCount: items.filter((i) => i.urgency !== "UPCOMING").length,
+      freeInspectionsLeft: activePass?.freeInspectionsLeft ?? 0,
+    };
+  });
+
   app.post("/", { preHandler: [requireAuth, validate(CreateBookingSchema)] }, async (req, reply) => {
     const b = req.body as {
       providerId: string;

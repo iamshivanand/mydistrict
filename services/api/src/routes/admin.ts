@@ -17,6 +17,8 @@ import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { signFileAccess } from "../utils/fileSigning";
 import { getStorageMode } from "../utils/storageAdapter";
 import { getRealtimeMode } from "../utils/realtime";
+import { reassignBookingIfPossible } from "../utils/bookingSlaWorker";
+import { notifyUser } from "../utils/notify";
 
 const requireFullAdmin = requireRole("ADMIN", "SUPER_ADMIN");
 const requireOnboardingRole = requireRole("ONBOARDING_MANAGER", "ADMIN", "SUPER_ADMIN");
@@ -988,4 +990,104 @@ export default async function adminRoutes(app: FastifyInstance) {
       return { override: saved };
     }
   );
+
+  // Live Dispatch & Escalation Desk (SUPPORT_AGENT, ADMIN, SUPER_ADMIN)
+  app.get("/dispatch-desk", { preHandler: [requireSupportRole] }, async (req) => {
+    const q = (req.query ?? {}) as { district?: string };
+    const districtWhere = scopeDistrictWhere(req, q.district);
+    const fiveMinsAgo = new Date(Date.now() - 5 * 60_000);
+
+    const [stuckRequested, activeInProgress, openDisputes] = await Promise.all([
+      prisma.booking.findMany({
+        where: {
+          status: "REQUESTED",
+          createdAt: { lte: fiveMinsAgo },
+          ...districtWhere,
+        },
+        orderBy: [{ isUrgent: "desc" }, { acceptDeadlineAt: "asc" }],
+        take: 30,
+        include: {
+          service: { select: { name: true } },
+          consumer: { select: { name: true, phone: true } },
+          provider: { select: { name: true, providerProfile: { select: { displayName: true } } } },
+        },
+      }),
+      prisma.booking.findMany({
+        where: {
+          status: { in: ["CONFIRMED", "IN_PROGRESS"] },
+          ...districtWhere,
+        },
+        orderBy: { scheduledAt: "asc" },
+        take: 30,
+        include: {
+          service: { select: { name: true } },
+          consumer: { select: { name: true } },
+          provider: { select: { name: true, providerProfile: { select: { displayName: true } } } },
+        },
+      }),
+      prisma.supportDispute.findMany({
+        where: { status: { in: ["OPEN", "IN_REVIEW"] } },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+        include: { user: { select: { name: true, phone: true } } },
+      }),
+    ]);
+
+    return {
+      summary: {
+        stuckCount: stuckRequested.length,
+        activeCount: activeInProgress.length,
+        openDisputesCount: openDisputes.length,
+      },
+      stuckRequested,
+      activeInProgress,
+      openDisputes,
+    };
+  });
+
+  app.post("/bookings/:id/force-reassign", { preHandler: [requireSupportRole] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) return reply.code(404).send({ error: "Booking not found" });
+    if (booking.status !== "REQUESTED") {
+      return reply.code(400).send({ error: "Only REQUESTED bookings can be reassigned" });
+    }
+    const reassigned = await reassignBookingIfPossible(id);
+    await audit(req.userId!, "ADMIN_FORCE_REASSIGN", "Booking", id, { reassigned });
+    return { ok: true, reassigned };
+  });
+
+  app.post("/bookings/:id/wallet-refund", { preHandler: [requireSupportRole] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { amount?: number; reason?: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) return reply.code(404).send({ error: "Booking not found" });
+    const amount = Math.max(1, Math.min(booking.priceQuoted || 500, Math.round(Number(body.amount ?? booking.priceQuoted) || 0)));
+    const reason = (body.reason?.trim() || `Support wallet refund for booking #${id.slice(-6)}`).slice(0, 140);
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: booking.consumerId },
+        data: { walletBalance: { increment: amount } },
+      }),
+      prisma.walletLedger.create({
+        data: {
+          userId: booking.consumerId,
+          amount,
+          type: "CREDIT",
+          reason,
+          bookingId: id,
+        },
+      }),
+    ]);
+
+    await notifyUser(booking.consumerId, {
+      title: `💰 ₹${amount} Wallet Refund Credited`,
+      body: reason,
+      payload: { bookingId: id, type: "wallet_refund" },
+      channels: ["IN_APP", "PUSH"],
+    });
+    await audit(req.userId!, "ADMIN_WALLET_REFUND", "Booking", id, { amount, reason });
+    return { ok: true, amount };
+  });
 }

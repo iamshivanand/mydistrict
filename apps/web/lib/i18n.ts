@@ -8,12 +8,16 @@ const LANG_KEY = "md_lang";
 
 export function getStoredLang(): Lang {
   if (typeof window === "undefined") return "en";
-  return localStorage.getItem(LANG_KEY) === "hi" ? "hi" : "en";
+  const ls = localStorage.getItem(LANG_KEY);
+  if (ls === "hi" || ls === "en") return ls;
+  const cookieMatch = document.cookie.match(/(?:^|;\s*)md_lang=(hi|en)/);
+  return cookieMatch?.[1] === "hi" ? "hi" : "en";
 }
 
 export function setStoredLang(lang: Lang) {
   if (typeof window === "undefined") return;
   localStorage.setItem(LANG_KEY, lang);
+  document.cookie = `md_lang=${lang}; path=/; max-age=31536000; SameSite=Lax`;
   window.dispatchEvent(new Event("md-lang-change"));
 }
 
@@ -23,7 +27,11 @@ export function useWebLang() {
     setLang(getStoredLang());
     const onLang = () => setLang(getStoredLang());
     window.addEventListener("md-lang-change", onLang);
-    return () => window.removeEventListener("md-lang-change", onLang);
+    window.addEventListener("storage", onLang);
+    return () => {
+      window.removeEventListener("md-lang-change", onLang);
+      window.removeEventListener("storage", onLang);
+    };
   }, []);
   return { lang, t: STRINGS[lang], ui: UI_STRINGS[lang] };
 }

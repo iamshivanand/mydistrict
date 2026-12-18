@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { WebView } from "react-native-webview";
 import { api, getTokenSync, WEB_BASE_URL, type SkillCredential } from "../api";
+import { loadOfflineSnapshot, saveOfflineSnapshot } from "../cache";
 import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { MobileItemizedQuoteBuilder, MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import { useLang } from "../i18n";
@@ -143,9 +144,25 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
         setJobsPage(bRes.pagination?.page ?? 1);
         setJobsHasMore(bRes.pagination?.hasMore ?? false);
         setJobsTotal(bRes.pagination?.total ?? rows.length);
+        void saveOfflineSnapshot("provider_jobs", rows.slice(0, 5).map((j) => ({
+          id: j.id,
+          status: j.status,
+          priceQuoted: j.priceQuoted,
+          scheduledAt: j.scheduledAt,
+          addressText: j.addressText,
+          landmark: j.landmark,
+          service: { name: j.service?.name ?? "Service" },
+          consumer: j.consumer ? { name: j.consumer.name } : undefined,
+        })));
       }
     } catch (e) {
-      setMsg((e as Error).message);
+      const cached = await loadOfflineSnapshot<ProviderJob[]>("provider_jobs");
+      if (cached && cached.length > 0) {
+        setJobs(cached);
+        setMsg("📶 Offline Mode — Showing cached job address & details");
+      } else {
+        setMsg((e as Error).message);
+      }
     } finally {
       setLoading(false);
     }

@@ -60,6 +60,7 @@ export function AccountScreen({
   const [carePassPlans, setCarePassPlans] = useState<Array<{ id: string; name: string; price: number; durationDays: number; prioritySlaMinutes: number; warrantyDays: number }>>([]);
   const [activePassName, setActivePassName] = useState<string | null>(null);
   const [pools, setPools] = useState<Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }>>([]);
+  const [logbook, setLogbook] = useState<Array<{ bookingId: string; serviceName: string; daysUntilDue: number; urgency: string }>>([]);
 
   async function loadAccount() {
     if (!loggedIn) {
@@ -67,13 +68,14 @@ export function AccountScreen({
       return;
     }
     try {
-      const [res, wRes, pubRes, cpPlanRes, cpMeRes, poolRes] = await Promise.all([
+      const [res, wRes, pubRes, cpPlanRes, cpMeRes, poolRes, logRes] = await Promise.all([
         api.get<{ user: MeUser }>("/auth/me"),
         api.get<{ walletBalance: number; referralCode?: string | null }>("/coupons/wallet").catch(() => ({ walletBalance: 0, referralCode: null })),
         api.get<{ config?: { referralRewardAmount?: number } }>("/platform/public").catch(() => null),
         api.get<{ plans?: Array<{ id: string; name: string; price: number; durationDays: number; prioritySlaMinutes: number; warrantyDays: number }> }>("/care-pass/plans").catch(() => null),
         api.get<{ activePass?: { planSnapshot?: { name?: string } } | null }>("/care-pass/me").catch(() => null),
         api.get<{ pools?: Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }> }>("/group-pools").catch(() => null),
+        api.get<{ items?: Array<{ bookingId: string; serviceName: string; daysUntilDue: number; urgency: string }> }>("/bookings/maintenance-logbook").catch(() => null),
       ]);
       setMe(res.user);
       setEditName(res.user?.name ?? "");
@@ -83,6 +85,7 @@ export function AccountScreen({
       if (cpPlanRes?.plans) setCarePassPlans(cpPlanRes.plans);
       setActivePassName(cpMeRes?.activePass?.planSnapshot?.name ?? null);
       if (poolRes?.pools) setPools(poolRes.pools);
+      if (logRes?.items) setLogbook(logRes.items);
     } catch {
       setMe(null);
     }
@@ -392,6 +395,17 @@ export function AccountScreen({
               ) : null}
             </View>
           </View>
+
+          {logbook.length > 0 ? (
+            <View style={styles.statusBox}>
+              <Text style={styles.statusLabel}>🛠️ Home Maintenance Logbook</Text>
+              {logbook.slice(0, 3).map((item) => (
+                <Text key={item.bookingId} style={{ fontSize: 12.5, color: item.urgency === "OVERDUE" ? COLORS.danger : COLORS.ink, marginTop: 4 }}>
+                  • {item.serviceName}: {item.urgency === "OVERDUE" ? `Overdue (${Math.abs(item.daysUntilDue)}d)` : `Due in ${item.daysUntilDue}d`}
+                </Text>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.statusBox}>
             <Text style={styles.statusLabel}>👑 Family Care Pass</Text>

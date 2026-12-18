@@ -90,3 +90,23 @@ export async function setPreferredDistrictId(id: string): Promise<void> {
     // ignore
   }
 }
+
+export async function saveOfflineSnapshot<T>(key: string, data: T): Promise<void> {
+  try {
+    const raw = JSON.stringify(data);
+    if (raw.length <= 1900) {
+      await SecureStore.setItemAsync(`snap_${key}`, raw);
+    }
+  } catch {
+    // ignore SecureStore size/availability errors
+  }
+}
+
+export async function loadOfflineSnapshot<T>(key: string): Promise<T | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(`snap_${key}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}

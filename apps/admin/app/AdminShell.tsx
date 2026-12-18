@@ -24,8 +24,10 @@ const DISTRICTS = (process.env.NEXT_PUBLIC_DISTRICTS ?? "bareilly:Bareilly")
 
 const NAV = [
   { href: "/", icon: "📊", label: "Dashboard" },
+  { href: "/dispatch-desk", icon: "🚨", label: "Live Dispatch Desk" },
   { href: "/platform-controls", icon: "⚙️", label: "Platform Controls" },
   { href: "/demand-radar", icon: "🎯", label: "Demand-Gap Radar" },
+  { href: "/seo-manager", icon: "🔎", label: "SEO Overrides" },
   { href: "/providers", icon: "🏷️", label: "Providers & KYC" },
   { href: "/bulk-import", icon: "📥", label: "Bulk Import" },
   { href: "/catalog", icon: "🗂️", label: "Service Catalog" },
@@ -78,8 +80,11 @@ export default function AdminShell({ children, title, breadcrumb }: {
             setAdminUser(enriched);
           }
         })
-        .catch(() => {
-          // ignore transient error
+        .catch((err: { status?: number }) => {
+          if (err?.status === 401 && path !== "/login") {
+            clearAdminSession();
+            window.location.href = "/login";
+          }
         });
     }
   }, []);

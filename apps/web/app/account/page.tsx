@@ -45,6 +45,7 @@ export default function AccountPage() {
   const [refInput, setRefInput] = useState("");
   const [rewardAmt, setRewardAmt] = useState(100);
   const [carePassName, setCarePassName] = useState<string | null>(null);
+  const [logbook, setLogbook] = useState<Array<{ bookingId: string; serviceName: string; providerId: string; providerName: string; daysUntilDue: number; urgency: string; recommendedAction: string }>>([]);
   const [pools, setPools] = useState<Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }>>([]);
   const [poolPin, setPoolPin] = useState("");
   const [poolDate, setPoolDate] = useState(() => new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10));
@@ -56,7 +57,7 @@ export default function AccountPage() {
 
   async function loadAll() {
     try {
-      const [meRes, addrRes, walletRes, pubRes, cpRes, poolRes] = await Promise.all([
+      const [meRes, addrRes, walletRes, pubRes, cpRes, poolRes, logRes] = await Promise.all([
         api().get<{ user: AccountUser }>("/auth/me"),
         api().get<{ addresses: SavedAddr[] }>("/auth/addresses").catch(() => ({ addresses: [] })),
         api().get<{
@@ -68,12 +69,14 @@ export default function AccountPage() {
         api().get<{ config?: { referralRewardAmount?: number } }>("/platform/public").catch(() => ({})),
         api().get<{ activePass?: { planSnapshot?: { name?: string } } | null }>("/care-pass/me").catch(() => ({})),
         api().get<{ pools?: Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }> }>("/group-pools").catch(() => ({ pools: [] })),
+        api().get<{ items?: Array<{ bookingId: string; serviceName: string; providerId: string; providerName: string; daysUntilDue: number; urgency: string; recommendedAction: string }> }>("/bookings/maintenance-logbook").catch(() => ({ items: [] })),
       ]);
       if (pubRes && "config" in pubRes && pubRes.config?.referralRewardAmount != null) {
         setRewardAmt(pubRes.config.referralRewardAmount);
       }
       setCarePassName(cpRes && "activePass" in cpRes ? cpRes.activePass?.planSnapshot?.name ?? null : null);
       setPools(poolRes && "pools" in poolRes ? poolRes.pools ?? [] : []);
+      setLogbook(logRes && "items" in logRes ? logRes.items ?? [] : []);
       setUser(meRes.user);
       setName(meRes.user?.name ?? "");
       setAddresses(addrRes.addresses ?? []);
@@ -260,7 +263,36 @@ export default function AccountPage() {
         )}
       </div>
 
-      {/* Family Care Pass & Mohalla Group Pools */}
+      {/* Family Care Pass, Home Maintenance Logbook & Mohalla Group Pools */}
+      <div className="card" style={{ display: "grid", gap: 12 }}>
+        <h3 style={{ margin: 0 }}>🛠️ Home Maintenance Logbook</h3>
+        {logbook.length === 0 ? (
+          <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+            Completed AC, RO, pest control &amp; cleaning services appear here with automatic seasonal reminders.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {logbook.slice(0, 5).map((item) => (
+              <div key={item.bookingId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 10, border: "1px solid var(--border)", borderRadius: 10, flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <strong>{item.serviceName}</strong> · <span style={{ fontSize: 12.5, color: "#64748b" }}>{item.providerName}</span>
+                  <div style={{ fontSize: 12, color: item.urgency === "OVERDUE" ? "#dc2626" : "#d97706", fontWeight: 600 }}>
+                    {item.urgency === "OVERDUE"
+                      ? `⚠️ Overdue by ${Math.abs(item.daysUntilDue)} days`
+                      : item.urgency === "DUE_SOON"
+                        ? `⏰ Due in ${item.daysUntilDue} days`
+                        : `✓ Next check in ${item.daysUntilDue} days`} · {item.recommendedAction}
+                  </div>
+                </div>
+                <a href={`/providers/${item.providerId}`} className="btn btn-outline btn-sm">
+                  Book Repeat →
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="card" style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <div>

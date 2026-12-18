@@ -85,16 +85,43 @@ export default function AdminPayoutsPage() {
     <AdminShell title="Payouts & Commission Ledger" breadcrumb="Payouts">
       {msg ? <div className="msg msg-info">{msg}</div> : null}
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        {TABS.map((t) => (
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {TABS.map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`btn ${tab === t ? "btn-primary" : "btn-ghost"} btn-sm`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        {payouts.length > 0 && (
           <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`btn ${tab === t ? "btn-primary" : "btn-ghost"} btn-sm`}
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() =>
+              downloadCsv(
+                `mydistrict-payouts-${tab.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["ID", "Recipient", "Phone", "Source", "Gross", "Fee", "Net", "Status", "Ref"],
+                payouts.map((p) => [
+                  p.id,
+                  p.recipient?.name || "",
+                  p.recipient?.phone || "",
+                  p.sourceType,
+                  p.grossAmount,
+                  p.platformFee,
+                  p.netAmount,
+                  p.status,
+                  p.upiOrBankRef || "",
+                ])
+              )
+            }
           >
-            {t}
+            📥 Export UPI/NEFT Batch (CSV)
           </button>
-        ))}
+        )}
       </div>
 
       {loading ? (

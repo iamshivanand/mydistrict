@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { WebView } from "react-native-webview";
 import { api, API_FILES, BookingItem, getTokenSync, WEB_BASE_URL } from "../api";
+import { loadOfflineSnapshot, saveOfflineSnapshot } from "../cache";
 import { MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import { SkeletonList } from "../components/SkeletonCard";
 import { useLang } from "../i18n";
@@ -75,12 +76,30 @@ export function BookingsScreen({ onRequireLogin }: Props) {
         api.get<{ bookings: typeof bookings; pagination?: { hasMore: boolean } }>("/bookings/mine?page=1&limit=15"),
         api.get<{ subscriptions: typeof subscriptions }>("/subscriptions/mine").catch(() => ({ subscriptions: [] })),
       ]);
-      setBookings(d.bookings ?? []);
+      const rows = d.bookings ?? [];
+      setBookings(rows);
       setSubscriptions(sRes.subscriptions ?? []);
       setPage(1);
       setHasMore(Boolean(d.pagination?.hasMore));
+      void saveOfflineSnapshot("consumer_bookings", rows.slice(0, 5).map((b) => ({
+        id: b.id,
+        status: b.status,
+        paymentStatus: b.paymentStatus,
+        paymentMode: b.paymentMode,
+        priceQuoted: b.priceQuoted,
+        scheduledAt: b.scheduledAt,
+        addressText: b.addressText,
+        landmark: b.landmark,
+        service: { name: b.service?.name ?? "Service" },
+      })));
     } catch (e) {
-      setMsg((e as Error).message);
+      const cached = await loadOfflineSnapshot<typeof bookings>("consumer_bookings");
+      if (cached && cached.length > 0) {
+        setBookings(cached);
+        setMsg("📶 Offline Mode — Showing cached booking address & details");
+      } else {
+        setMsg((e as Error).message);
+      }
     } finally {
       setLoading(false);
     }
