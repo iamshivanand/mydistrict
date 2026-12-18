@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  Share,
   StyleSheet,
 } from "react-native";
 import { api, saveToken } from "../api";
@@ -55,6 +56,10 @@ export function AccountScreen({
   const [editName, setEditName] = useState("");
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [rewardAmt, setRewardAmt] = useState<number>(100);
+  const [carePassPlans, setCarePassPlans] = useState<Array<{ id: string; name: string; price: number; durationDays: number; prioritySlaMinutes: number; warrantyDays: number }>>([]);
+  const [activePassName, setActivePassName] = useState<string | null>(null);
+  const [pools, setPools] = useState<Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }>>([]);
 
   async function loadAccount() {
     if (!loggedIn) {
@@ -62,14 +67,22 @@ export function AccountScreen({
       return;
     }
     try {
-      const [res, wRes] = await Promise.all([
+      const [res, wRes, pubRes, cpPlanRes, cpMeRes, poolRes] = await Promise.all([
         api.get<{ user: MeUser }>("/auth/me"),
         api.get<{ walletBalance: number; referralCode?: string | null }>("/coupons/wallet").catch(() => ({ walletBalance: 0, referralCode: null })),
+        api.get<{ config?: { referralRewardAmount?: number } }>("/platform/public").catch(() => null),
+        api.get<{ plans?: Array<{ id: string; name: string; price: number; durationDays: number; prioritySlaMinutes: number; warrantyDays: number }> }>("/care-pass/plans").catch(() => null),
+        api.get<{ activePass?: { planSnapshot?: { name?: string } } | null }>("/care-pass/me").catch(() => null),
+        api.get<{ pools?: Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }> }>("/group-pools").catch(() => null),
       ]);
       setMe(res.user);
       setEditName(res.user?.name ?? "");
       setWalletBalance(wRes.walletBalance ?? 0);
       setReferralCode(wRes.referralCode ?? null);
+      if (pubRes?.config?.referralRewardAmount != null) setRewardAmt(pubRes.config.referralRewardAmount);
+      if (cpPlanRes?.plans) setCarePassPlans(cpPlanRes.plans);
+      setActivePassName(cpMeRes?.activePass?.planSnapshot?.name ?? null);
+      if (poolRes?.pools) setPools(poolRes.pools);
     } catch {
       setMe(null);
     }
@@ -352,8 +365,20 @@ export function AccountScreen({
           <View style={styles.statusBox}>
             <Text style={styles.statusLabel}>Wallet &amp; Referrals</Text>
             <Text style={styles.statusVal}>
-              💰 Wallet Balance: ₹{walletBalance}{referralCode ? ` · Referral Code: ${referralCode}` : ""}
+              💰 Wallet Balance: ₹{walletBalance}{referralCode ? ` · Code: ${referralCode}` : ""}
             </Text>
+            {referralCode ? (
+              <TouchableOpacity
+                style={[styles.secondaryBtn, { marginTop: 8 }]}
+                onPress={() =>
+                  void Share.share({
+                    message: `Join MyDistrict for verified local pros! Use my referral code ${referralCode} to earn ₹${rewardAmt} credit on your first completed booking.`,
+                  })
+                }
+              >
+                <Text style={styles.secondaryText}>🎁 Share Referral &amp; Earn ₹{rewardAmt}</Text>
+              </TouchableOpacity>
+            ) : null}
             <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
               {onOpenJobs ? (
                 <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={onOpenJobs}>
@@ -367,6 +392,67 @@ export function AccountScreen({
               ) : null}
             </View>
           </View>
+
+          <View style={styles.statusBox}>
+            <Text style={styles.statusLabel}>👑 Family Care Pass</Text>
+            <Text style={styles.statusVal}>
+              {activePassName
+                ? `✅ Active: ${activePassName}`
+                : "Get 15-min priority SLA & 15-day extended warranty for your home & parents."}
+            </Text>
+            {!activePassName && carePassPlans.length > 0 ? (
+              <View style={{ gap: 6, marginTop: 8 }}>
+                {carePassPlans.slice(0, 2).map((pl) => (
+                  <TouchableOpacity
+                    key={pl.id}
+                    style={styles.secondaryBtn}
+                    onPress={async () => {
+                      try {
+                        await api.post("/care-pass/subscribe", { planId: pl.id });
+                        setMsg(`👑 ${pl.name} activated!`);
+                        setIsErr(false);
+                        await loadAccount();
+                      } catch (e) {
+                        setIsErr(true);
+                        setMsg((e as Error).message);
+                      }
+                    }}
+                  >
+                    <Text style={styles.secondaryText}>Activate {pl.name} · ₹{pl.price}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+          </View>
+
+          {pools.length > 0 ? (
+            <View style={styles.statusBox}>
+              <Text style={styles.statusLabel}>🏘️ Mohalla Group Pools ({pools.length})</Text>
+              {pools.slice(0, 3).map((pl) => (
+                <View key={pl.id} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                  <Text style={{ fontSize: 12.5, color: COLORS.ink, flex: 1 }}>
+                    📍 {pl.pincode} · {pl.joinedCount}/{pl.minHomes} homes ({pl.discountPct}% OFF)
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.secondaryBtn, { paddingHorizontal: 10, paddingVertical: 5 }]}
+                    onPress={async () => {
+                      try {
+                        await api.post(`/group-pools/${pl.id}/join`, {});
+                        setMsg("Joined Mohalla Group Pool!");
+                        setIsErr(false);
+                        await loadAccount();
+                      } catch (e) {
+                        setIsErr(true);
+                        setMsg((e as Error).message);
+                      }
+                    }}
+                  >
+                    <Text style={styles.secondaryText}>Join</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.statusBox}>
             <Text style={styles.statusLabel}>Provider Status</Text>

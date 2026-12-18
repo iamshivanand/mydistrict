@@ -26,6 +26,9 @@ import whatsappRoutes from "./routes/whatsapp";
 import jobRoutes from "./routes/jobs";
 import realtimeRoutes from "./routes/realtime";
 import couponRoutes from "./routes/coupons";
+import platformConfigRoutes from "./routes/platformConfig";
+import carePassRoutes from "./routes/carePass";
+import groupPoolRoutes from "./routes/groupPools";
 import { verifyFileAccess } from "./utils/fileSigning";
 import { verifyAdmin } from "./utils/jwt";
 import { formatApiError, logDevError } from "./utils/errors";
@@ -109,6 +112,9 @@ async function start() {
   await app.register(jobRoutes, { prefix: "/api/v1/jobs" });
   await app.register(realtimeRoutes, { prefix: "/api/v1/realtime" });
   await app.register(couponRoutes, { prefix: "/api/v1/coupons" });
+  await app.register(platformConfigRoutes, { prefix: "/api/v1/platform" });
+  await app.register(carePassRoutes, { prefix: "/api/v1/care-pass" });
+  await app.register(groupPoolRoutes, { prefix: "/api/v1/group-pools" });
 
   app.setNotFoundHandler((req, reply) => {
     reply.code(404).send({

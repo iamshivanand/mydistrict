@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import { computeCartBundlePricing } from "@mydistrict/shared-types";
 import { MapView } from "./MapView";
 import { ServiceBookingCustomizer, type ServiceSpecs } from "./ServiceSpecificUI";
 import { useWebLang } from "../../lib/i18n";
@@ -48,6 +49,9 @@ interface Props {
   subServices: WizardSubServiceItem[];
   selectedAddOnIds: string[];
   onToggleAddOn: (id: string) => void;
+  cartQtyMap?: Record<string, number>;
+  onSetCartQty?: (serviceId: string, qty: number) => void;
+  comboDiscountPct?: number;
   form: WizardFormState;
   onChangeForm: (next: WizardFormState) => void;
   serviceDetails: ServiceSpecs;
@@ -112,11 +116,29 @@ export function BookingWizard(props: Props) {
   const addOnTotal = props.subServices
     .filter((sub) => props.selectedAddOnIds.includes(sub.id))
     .reduce((sum, sub) => sum + sub.price, 0);
-  const basePrice = chosen?.price ?? 0;
-  const baseEstRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || basePrice;
-  const customDelta = Math.max(0, baseEstRaw - basePrice);
+  const cartEntries = useMemo(() => {
+    const map = props.cartQtyMap ?? {};
+    const list: Array<{ price: number; qty: number }> = [];
+    for (const s of props.services) {
+      const q = map[s.serviceId] ?? 0;
+      if (q > 0) list.push({ price: s.price, qty: q });
+    }
+    if (list.length === 0 && chosen) {
+      list.push({ price: chosen.price, qty: 1 });
+    }
+    return list;
+  }, [props.cartQtyMap, props.services, chosen]);
+  const bundle = useMemo(
+    () => computeCartBundlePricing(cartEntries, props.comboDiscountPct ?? 10),
+    [cartEntries, props.comboDiscountPct]
+  );
+  const basePrice = bundle.subtotal;
+  const bundleDiscount = bundle.bundleDiscount;
+  const chosenSinglePrice = chosen?.price ?? 0;
+  const baseEstRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || chosenSinglePrice;
+  const customDelta = Math.max(0, baseEstRaw - chosenSinglePrice);
   const discount = props.couponInfo?.discountAmount ?? 0;
-  const estTotal = Math.max(0, baseEstRaw + addOnTotal - discount);
+  const estTotal = Math.max(0, bundle.totalAfterBundle + customDelta + addOnTotal - discount);
   const selectedSlotLabel = props.slots.find((s) => s.iso === props.form.scheduledAt)?.label ?? "";
 
   function handleNext() {
@@ -233,11 +255,11 @@ export function BookingWizard(props: Props) {
                     <div style={{ fontSize: 11.5, fontWeight: 800, color: "var(--muted)" }}>{grp.catName}</div>
                   )}
                   {grp.items.map((s) => {
-                    const active = props.form.serviceId === s.serviceId;
+                    const qty = props.cartQtyMap?.[s.serviceId] ?? 0;
+                    const active = props.form.serviceId === s.serviceId || qty > 0;
                     return (
-                      <button
+                      <div
                         key={s.serviceId}
-                        type="button"
                         onClick={() => props.onChangeForm({ ...props.form, serviceId: s.serviceId })}
                         style={{
                           display: "flex",
@@ -249,18 +271,35 @@ export function BookingWizard(props: Props) {
                           cursor: "pointer",
                           border: active ? "1.5px solid var(--primary)" : "1px solid var(--border)",
                           background: active ? "var(--primary-soft)" : "#ffffff",
+                          gap: 8,
                         }}
                       >
-                        <div>
+                        <div style={{ flex: 1 }}>
                           <div style={{ fontWeight: 700, fontSize: 13.5, color: active ? "var(--primary-dark)" : "var(--ink)" }}>
                             {active ? "● " : "○ "}{s.service.isCustom ? "✨ " : ""}{s.service.name}
                           </div>
                           <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
-                            ⏱ ~{s.durationMin ?? 60} min · {grp.catName}
+                            ⏱ ~{s.durationMin ?? 60} min · ₹{s.price}
                           </div>
                         </div>
-                        <strong style={{ color: active ? "var(--primary)" : "var(--ink)", fontSize: 14 }}>₹{s.price}</strong>
-                      </button>
+                        {props.onSetCartQty ? (
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={(e) => e.stopPropagation()}>
+                            {qty > 0 ? (
+                              <>
+                                <button type="button" className="btn btn-outline btn-sm" style={{ padding: "3px 8px" }} onClick={() => props.onSetCartQty!(s.serviceId, qty - 1)}>−</button>
+                                <strong style={{ minWidth: 16, textAlign: "center", fontSize: 13 }}>{qty}</strong>
+                                <button type="button" className="btn btn-sm" style={{ padding: "3px 8px" }} onClick={() => props.onSetCartQty!(s.serviceId, qty + 1)}>+</button>
+                              </>
+                            ) : (
+                              <button type="button" className="btn btn-outline btn-sm" style={{ padding: "4px 10px" }} onClick={() => props.onSetCartQty!(s.serviceId, 1)}>
+                                + Add
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <strong style={{ color: active ? "var(--primary)" : "var(--ink)", fontSize: 14 }}>₹{s.price}</strong>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -552,7 +591,8 @@ export function BookingWizard(props: Props) {
             </button>
             {breakdownOpen && (
               <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)", display: "grid", gap: 3 }}>
-                <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.baseService}</span><strong>₹{basePrice}</strong></div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.baseService} ({bundle.totalQty})</span><strong>₹{basePrice}</strong></div>
+                {bundleDiscount > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--success)" }}><span>🎉 Multi-Service Combo ({bundle.comboDiscountPct}% OFF)</span><strong>-₹{bundleDiscount}</strong></div>}
                 {customDelta > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.customizations}</span><strong>+₹{customDelta}</strong></div>}
                 {addOnTotal > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{ui.addOns}</span><strong>+₹{addOnTotal}</strong></div>}
                 {discount > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--success)" }}><span>{ui.couponDiscount}</span><strong>-₹{discount}</strong></div>}

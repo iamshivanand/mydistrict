@@ -8,6 +8,7 @@ import {
   CreateStaffUserSchema,
   ReviewCredentialSchema,
   ReviewProviderSchema,
+  SeoOverrideSchema,
   UpdateUserRoleSchema,
 } from "@mydistrict/shared-types";
 import { validate } from "../middleware/validate";
@@ -835,4 +836,156 @@ export default async function adminRoutes(app: FastifyInstance) {
     await audit(req.userId!, "CLEAR_ABUSE_FLAG", "User", id);
     return { ok: true };
   });
+
+  // Demand-Gap Radar (accessible to ONBOARDING_MANAGER, ADMIN, SUPER_ADMIN)
+  app.get("/demand-radar", { preHandler: [requireOnboardingRole] }, async (req) => {
+    const q = (req.query ?? {}) as { district?: string };
+    const districtWhere = scopeDistrictWhere(req, q.district);
+    const districtRow = q.district
+      ? await prisma.district.findUnique({ where: { slug: q.district }, select: { id: true } })
+      : null;
+    const since = new Date(Date.now() - 30 * 86_400_000);
+
+    const [logs, categories, approvedProviders, recentBookings] = await Promise.all([
+      prisma.searchDemandLog.findMany({
+        where: {
+          createdAt: { gte: since },
+          ...(districtRow ? { districtId: districtRow.id } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 500,
+      }),
+      prisma.serviceCategory.findMany({ where: { active: true }, select: { id: true, name: true, slug: true, icon: true } }),
+      prisma.providerProfile.findMany({
+        where: {
+          verificationStatus: "APPROVED",
+          ...districtWhere,
+        },
+        select: {
+          id: true,
+          pincodeCode: true,
+          services: { where: { active: true }, select: { service: { select: { categoryId: true } } } },
+        },
+      }),
+      prisma.booking.findMany({
+        where: {
+          createdAt: { gte: since },
+          ...districtWhere,
+        },
+        select: { status: true, reassignedCount: true, service: { select: { categoryId: true } } },
+      }),
+    ]);
+
+    const zeroMap = new Map<string, { query: string; pincode: string; count: number; lastSeen: Date }>();
+    const catSearches = new Map<string, number>();
+    for (const l of logs) {
+      if (l.categoryId) catSearches.set(l.categoryId, (catSearches.get(l.categoryId) ?? 0) + 1);
+      if (l.resultCount === 0 && l.query) {
+        const key = `${l.query.toLowerCase()}::${l.pincode ?? "ALL"}`;
+        const cur = zeroMap.get(key);
+        if (cur) {
+          cur.count += 1;
+          if (l.createdAt > cur.lastSeen) cur.lastSeen = l.createdAt;
+        } else {
+          zeroMap.set(key, { query: l.query, pincode: l.pincode ?? "All", count: 1, lastSeen: l.createdAt });
+        }
+      }
+    }
+
+    const catProviders = new Map<string, number>();
+    for (const p of approvedProviders) {
+      const seenCat = new Set<string>();
+      for (const s of p.services) {
+        if (s.service.categoryId && !seenCat.has(s.service.categoryId)) {
+          seenCat.add(s.service.categoryId);
+          catProviders.set(s.service.categoryId, (catProviders.get(s.service.categoryId) ?? 0) + 1);
+        }
+      }
+    }
+
+    const catBookings = new Map<string, { total: number; cancelled: number }>();
+    for (const b of recentBookings) {
+      const cid = b.service.categoryId;
+      const cur = catBookings.get(cid) ?? { total: 0, cancelled: 0 };
+      cur.total += 1;
+      if (b.status === "CANCELLED" || b.status === "NO_SHOW") cur.cancelled += 1;
+      catBookings.set(cid, cur);
+    }
+
+    const supplyDemandMatrix = categories
+      .map((c) => {
+        const searchDemand = catSearches.get(c.id) ?? 0;
+        const bk = catBookings.get(c.id) ?? { total: 0, cancelled: 0 };
+        const providerCount = catProviders.get(c.id) ?? 0;
+        const demandScore = searchDemand + bk.total * 2;
+        const gapRatio = providerCount === 0 ? demandScore : Number((demandScore / providerCount).toFixed(1));
+        return {
+          categoryId: c.id,
+          name: c.name,
+          slug: c.slug,
+          icon: c.icon,
+          searchDemand,
+          bookingDemand: bk.total,
+          cancelledCount: bk.cancelled,
+          providerCount,
+          gapRatio,
+        };
+      })
+      .sort((a, b) => b.gapRatio - a.gapRatio || b.searchDemand - a.searchDemand)
+      .slice(0, 15);
+
+    const zeroResultHotspots = Array.from(zeroMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 20);
+
+    return {
+      summary: {
+        totalSearches30d: logs.length,
+        zeroResultCount30d: logs.filter((l) => l.resultCount === 0).length,
+        underservedCategories: supplyDemandMatrix.filter((x) => x.providerCount <= 1 && (x.searchDemand + x.bookingDemand) > 0).length,
+      },
+      zeroResultHotspots,
+      supplyDemandMatrix,
+    };
+  });
+
+  app.get("/seo-overrides", { preHandler: [requireFullAdmin] }, async () => {
+    const overrides = await prisma.seoPageOverride.findMany({ orderBy: { updatedAt: "desc" } });
+    return { overrides };
+  });
+
+  app.put(
+    "/seo-overrides",
+    { preHandler: [requireFullAdmin, validate(SeoOverrideSchema)] },
+    async (req) => {
+      const body = req.body as {
+        districtSlug: string;
+        categorySlug: string;
+        metaTitle?: string;
+        metaDescription?: string;
+        faqJson?: unknown;
+      };
+      const districtSlug = body.districtSlug.toLowerCase();
+      const categorySlug = body.categorySlug.toLowerCase();
+      const saved = await prisma.seoPageOverride.upsert({
+        where: { districtSlug_categorySlug: { districtSlug, categorySlug } },
+        update: {
+          metaTitle: body.metaTitle ?? null,
+          metaDescription: body.metaDescription ?? null,
+          faqJson: (body.faqJson ?? undefined) as never,
+          updatedById: req.userId!,
+        },
+        create: {
+          districtSlug,
+          categorySlug,
+          metaTitle: body.metaTitle ?? null,
+          metaDescription: body.metaDescription ?? null,
+          faqJson: (body.faqJson ?? undefined) as never,
+          updatedById: req.userId!,
+        },
+      });
+      await audit(req.userId!, "UPSERT_SEO_OVERRIDE", "SeoPageOverride", saved.id, { districtSlug, categorySlug });
+      return { override: saved };
+    }
+  );
 }

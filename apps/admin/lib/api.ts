@@ -54,7 +54,7 @@ export interface AdminUserInfo {
 
 const ADMIN_USER_KEY = "md_admin_user";
 
-export const ONBOARDING_ALLOWED_PATHS = ["/", "/providers", "/bulk-import", "/catalog", "/login"];
+export const ONBOARDING_ALLOWED_PATHS = ["/", "/providers", "/bulk-import", "/catalog", "/demand-radar", "/login"];
 export const EVENT_ALLOWED_PATHS = ["/", "/events", "/login"];
 export const SUPPORT_ALLOWED_PATHS = ["/", "/disputes", "/community", "/bookings", "/login"];
 

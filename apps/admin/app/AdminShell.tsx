@@ -24,6 +24,8 @@ const DISTRICTS = (process.env.NEXT_PUBLIC_DISTRICTS ?? "bareilly:Bareilly")
 
 const NAV = [
   { href: "/", icon: "📊", label: "Dashboard" },
+  { href: "/platform-controls", icon: "⚙️", label: "Platform Controls" },
+  { href: "/demand-radar", icon: "🎯", label: "Demand-Gap Radar" },
   { href: "/providers", icon: "🏷️", label: "Providers & KYC" },
   { href: "/bulk-import", icon: "📥", label: "Bulk Import" },
   { href: "/catalog", icon: "🗂️", label: "Service Catalog" },

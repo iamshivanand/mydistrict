@@ -8,9 +8,11 @@ import {
   ActivityIndicator,
   Linking,
   Share,
+  Modal,
   StyleSheet,
 } from "react-native";
-import { api, type SkillCredential } from "../api";
+import { WebView } from "react-native-webview";
+import { api, getTokenSync, WEB_BASE_URL, type SkillCredential } from "../api";
 import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { MobileItemizedQuoteBuilder, MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import { useLang } from "../i18n";
@@ -96,6 +98,9 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
   const [customPrice, setCustomPrice] = useState("299");
   const [creditBalance, setCreditBalance] = useState(500);
   const [isTechMode, setIsTechMode] = useState(false);
+  const [callJobId, setCallJobId] = useState<string | null>(null);
+  const [comboPct, setComboPct] = useState("10");
+  const [demandHints, setDemandHints] = useState<Array<{ term: string; searches: number; zeroResults: number }>>([]);
 
   async function createCustomService() {
     if (!customName.trim()) return;
@@ -123,6 +128,9 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
       ]);
       setProfile(pRes.profile);
       setCreditBalance(cRes.creditBalance ?? pRes.profile?.creditBalance ?? 500);
+      api.get<{ hints: Array<{ term: string; searches: number; zeroResults: number }> }>("/providers/me/demand-hints")
+        .then((h) => setDemandHints(h.hints ?? []))
+        .catch(() => {});
       if (!pRes.profile && meRes.user?.isTechnician) {
         setIsTechMode(true);
         const tRes = await api.get<{ bookings: ProviderJob[] }>("/bookings/mine?as=technician&page=1&limit=15");
@@ -478,6 +486,40 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
             • {c.title} ({c.type}) — {c.status}
           </Text>
         ))}
+        <View style={{ borderTopWidth: 1, borderTopColor: COLORS.border, marginTop: 10, paddingTop: 10, gap: 6 }}>
+          <Text style={styles.sectionTitle}>🎯 Multi-Service Combo Offer (%)</Text>
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              value={comboPct}
+              onChangeText={setComboPct}
+              keyboardType="numeric"
+              placeholder="Combo Discount %"
+            />
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={async () => {
+                try {
+                  const res = await api.patch<{ settings: { comboDiscountPct: number } }>("/providers/me/growth-settings", {
+                    comboDiscountEnabled: true,
+                    comboDiscountPct: Number(comboPct) || 0,
+                  });
+                  setComboPct(String(res.settings.comboDiscountPct));
+                  setMsg(`✓ Combo offer saved (${res.settings.comboDiscountPct}% OFF)!`);
+                } catch (e) {
+                  setMsg((e as Error).message);
+                }
+              }}
+            >
+              <Text style={styles.secondaryText}>Save</Text>
+            </TouchableOpacity>
+          </View>
+          {demandHints.length > 0 ? (
+            <Text style={{ fontSize: 12, color: COLORS.muted, marginTop: 4 }}>
+              🔥 Local Demand: {demandHints.slice(0, 3).map((h) => `"${h.term}" (${h.searches})`).join(", ")}
+            </Text>
+          ) : null}
+        </View>
       </View>
       ) : null}
 
@@ -642,12 +684,20 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
                   </TouchableOpacity>
                 ) : null}
                 {["CONFIRMED", "IN_PROGRESS"].includes(j.status) ? (
-                  <TouchableOpacity
-                    style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
-                    onPress={() => void shareLiveLocation(j.id)}
-                  >
-                    <Text style={styles.secondaryText}>🛰️ Share Live Location</Text>
-                  </TouchableOpacity>
+                  <>
+                    <TouchableOpacity
+                      style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
+                      onPress={() => void shareLiveLocation(j.id)}
+                    >
+                      <Text style={styles.secondaryText}>🛰️ Share Live Location</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.secondaryBtn, { alignSelf: "flex-start" }]}
+                      onPress={() => setCallJobId(j.id)}
+                    >
+                      <Text style={styles.secondaryText}>📞 Safe Call</Text>
+                    </TouchableOpacity>
+                  </>
                 ) : null}
               </View>
             </View>
@@ -737,11 +787,30 @@ export function ProviderJobsScreen({ onBecomeProvider }: { onBecomeProvider: () 
         );
       }}
       ListFooterComponent={
-        loadingMore ? (
-          <View style={{ paddingVertical: 14 }}>
-            <ActivityIndicator color={COLORS.primary} />
-          </View>
-        ) : undefined
+        <>
+          {loadingMore ? (
+            <View style={{ paddingVertical: 14 }}>
+              <ActivityIndicator color={COLORS.primary} />
+            </View>
+          ) : null}
+          <Modal visible={Boolean(callJobId)} animationType="slide" onRequestClose={() => setCallJobId(null)}>
+            <View style={{ flex: 1, backgroundColor: COLORS.bg, paddingTop: 36 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
+                <Text style={{ fontWeight: "800", color: COLORS.ink }}>🔒 Masked In-App Call</Text>
+                <TouchableOpacity onPress={() => setCallJobId(null)} style={styles.secondaryBtn}>
+                  <Text style={styles.secondaryText}>Close</Text>
+                </TouchableOpacity>
+              </View>
+              {callJobId ? (
+                <WebView
+                  source={{ uri: `${WEB_BASE_URL}/call/${callJobId}?token=${encodeURIComponent(getTokenSync() ?? "")}` }}
+                  mediaPlaybackRequiresUserAction={false}
+                  allowsInlineMediaPlayback
+                />
+              ) : null}
+            </View>
+          </Modal>
+        </>
       }
     />
   );

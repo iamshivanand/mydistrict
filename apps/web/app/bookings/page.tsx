@@ -8,6 +8,8 @@ import { CompletionProofCard } from "../components/service-modules/CompletionPro
 import { InvoiceModal, type InvoiceData } from "../components/InvoiceModal";
 import { useRealtime } from "../../lib/useRealtime";
 import { useWebLang } from "../../lib/i18n";
+import { VoiceNoteRecorder } from "../components/VoiceNoteRecorder";
+import { MaskedCallModal } from "../components/MaskedCallModal";
 
 interface BookingRow {
   id: string;
@@ -50,7 +52,10 @@ interface BookingRow {
 interface ChatMsg {
   id: string;
   senderRole: string;
+  kind?: string;
   body: string;
+  audioUrl?: string | null;
+  audioDurationSec?: number | null;
   createdAt: string;
 }
 
@@ -63,6 +68,7 @@ export default function Bookings() {
   const [msg, setMsg] = useState("");
   const [moreId, setMoreId] = useState<string | null>(null);
   const [otpById, setOtpById] = useState<Record<string, string>>({});
+  const [callTarget, setCallTarget] = useState<{ bookingId: string; peerLabel: string; offer?: RTCSessionDescriptionInit | null } | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [rescheduleAt, setRescheduleAt] = useState("");
@@ -520,6 +526,15 @@ export default function Bookings() {
                 <button type="button" className="btn btn-sm" onClick={() => openChat(b.id)}>
                   💬 {chatId === b.id ? "Close Chat" : ui.chatWithPro}
                 </button>
+                {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setCallTarget({ bookingId: b.id, peerLabel: b.provider?.name || "Service Pro" })}
+                  >
+                    📞 Safe Call
+                  </button>
+                )}
                 {b.status === "REQUESTED" && (
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => void reassignBooking(b.id)}>
                     🔄 Try Another Pro
@@ -642,6 +657,9 @@ export default function Bookings() {
                           }}
                         >
                           <strong>{m.senderRole === "CONSUMER" ? "You" : "Provider"}:</strong> {m.body}
+                          {m.kind === "VOICE" && m.audioUrl && (
+                            <audio controls src={`${API_FILES}${m.audioUrl}`} style={{ display: "block", width: "100%", height: 32, marginTop: 6 }} />
+                          )}
                         </div>
                       ))
                     )}
@@ -662,12 +680,21 @@ export default function Bookings() {
                   <div style={{ fontSize: 11.5, color: "#475569", marginBottom: 6 }}>
                     🔒 <strong>Platform Chat Only:</strong> Sharing phone numbers or WhatsApp links is blocked for your safety.
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <input
                       className="input"
+                      style={{ flex: 1, minWidth: 160 }}
                       placeholder="Send message..."
                       value={chatText}
                       onChange={(e) => setChatText(e.target.value)}
+                    />
+                    <VoiceNoteRecorder
+                      bookingId={b.id}
+                      onUploaded={async () => {
+                        const res = await api().get<{ messages: ChatMsg[] }>(`/bookings/${b.id}/messages`);
+                        setChatMessages(res.messages ?? []);
+                      }}
+                      onError={(e) => setMsg(e)}
                     />
                     <button type="button" className="btn btn-sm" onClick={() => sendChat(b.id)}>Send</button>
                   </div>
@@ -757,6 +784,14 @@ export default function Bookings() {
       </div>
 
       <InvoiceModal invoice={invoiceModal} onClose={() => setInvoiceModal(null)} />
+      {callTarget && (
+        <MaskedCallModal
+          bookingId={callTarget.bookingId}
+          peerLabel={callTarget.peerLabel}
+          incomingOffer={callTarget.offer}
+          onClose={() => setCallTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -43,6 +43,11 @@ export default function AccountPage() {
     entries: Array<{ id: string; amount: number; type: string; reason: string; createdAt: string }>;
   } | null>(null);
   const [refInput, setRefInput] = useState("");
+  const [rewardAmt, setRewardAmt] = useState(100);
+  const [carePassName, setCarePassName] = useState<string | null>(null);
+  const [pools, setPools] = useState<Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }>>([]);
+  const [poolPin, setPoolPin] = useState("");
+  const [poolDate, setPoolDate] = useState(() => new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10));
   const [name, setName] = useState("");
   const [addrForm, setAddrForm] = useState({ label: "Home", addressText: "", pincode: "" });
   const [loading, setLoading] = useState(true);
@@ -51,7 +56,7 @@ export default function AccountPage() {
 
   async function loadAll() {
     try {
-      const [meRes, addrRes, walletRes] = await Promise.all([
+      const [meRes, addrRes, walletRes, pubRes, cpRes, poolRes] = await Promise.all([
         api().get<{ user: AccountUser }>("/auth/me"),
         api().get<{ addresses: SavedAddr[] }>("/auth/addresses").catch(() => ({ addresses: [] })),
         api().get<{
@@ -60,7 +65,15 @@ export default function AccountPage() {
           referredById: string | null;
           entries: Array<{ id: string; amount: number; type: string; reason: string; createdAt: string }>;
         }>("/coupons/wallet").catch(() => null),
+        api().get<{ config?: { referralRewardAmount?: number } }>("/platform/public").catch(() => ({})),
+        api().get<{ activePass?: { planSnapshot?: { name?: string } } | null }>("/care-pass/me").catch(() => ({})),
+        api().get<{ pools?: Array<{ id: string; pincode: string; targetDate: string; joinedCount: number; minHomes: number; discountPct: number; status: string }> }>("/group-pools").catch(() => ({ pools: [] })),
       ]);
+      if (pubRes && "config" in pubRes && pubRes.config?.referralRewardAmount != null) {
+        setRewardAmt(pubRes.config.referralRewardAmount);
+      }
+      setCarePassName(cpRes && "activePass" in cpRes ? cpRes.activePass?.planSnapshot?.name ?? null : null);
+      setPools(poolRes && "pools" in poolRes ? poolRes.pools ?? [] : []);
       setUser(meRes.user);
       setName(meRes.user?.name ?? "");
       setAddresses(addrRes.addresses ?? []);
@@ -210,7 +223,7 @@ export default function AccountPage() {
             <a
               className="btn btn-sm"
               style={{ background: "#16a34a", color: "#fff" }}
-              href={`https://wa.me/?text=${encodeURIComponent(`Join MyDistrict for verified local services! Use my referral code ${wallet.referralCode} to earn ₹100 credit on your first booking.`)}`}
+              href={`https://wa.me/?text=${encodeURIComponent(`Join MyDistrict for verified local services! Use my referral code ${wallet.referralCode} to earn ₹${rewardAmt} credit on your first booking.`)}`}
               target="_blank"
               rel="noreferrer"
             >
@@ -241,6 +254,96 @@ export default function AccountPage() {
                 <strong style={{ color: en.type === "CREDIT" ? "#15803d" : "#dc2626" }}>
                   {en.type === "CREDIT" ? "+" : "-"}₹{en.amount}
                 </strong>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Family Care Pass & Mohalla Group Pools */}
+      <div className="card" style={{ display: "grid", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>👑 MyDistrict Family Care Pass</h3>
+            <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+              {carePassName ? `Active Plan: ${carePassName}` : "Get 15-min Priority SLA & 15-day warranty for your home & parents."}
+            </div>
+          </div>
+          <a href="/care-pass" className="btn btn-sm">
+            {carePassName ? "Manage Care Pass →" : "Explore Care Pass →"}
+          </a>
+        </div>
+      </div>
+
+      <div className="card" style={{ display: "grid", gap: 12 }}>
+        <h3 style={{ margin: 0 }}>🏘️ Mohalla Group Booking Pools</h3>
+        <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+          Pool with neighbors in your pincode for the same day to unlock group discounts!
+        </p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            style={{ width: 130 }}
+            placeholder="6-digit Pincode"
+            value={poolPin}
+            onChange={(e) => setPoolPin(e.target.value)}
+          />
+          <input
+            className="input"
+            type="date"
+            style={{ width: 160 }}
+            value={poolDate}
+            onChange={(e) => setPoolDate(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={async () => {
+              try {
+                const cats = await api().get<{ categories: Array<{ id: string }> }>("/catalog/categories?limit=1");
+                const dists = await api().get<{ districts: Array<{ id: string }> }>("/catalog/districts");
+                await api().post("/group-pools", {
+                  districtId: dists.districts?.[0]?.id ?? "",
+                  categoryId: cats.categories?.[0]?.id ?? "",
+                  pincode: poolPin.trim(),
+                  targetDate: poolDate,
+                });
+                setPoolPin("");
+                setMsg({ text: "Mohalla Group Pool created! Share with neighbors to unlock discount.", kind: "ok" });
+                await loadAll();
+              } catch (e) {
+                setMsg({ text: (e as Error).message, kind: "err" });
+              }
+            }}
+          >
+            + Start Mohalla Pool
+          </button>
+        </div>
+        {pools.length > 0 && (
+          <div style={{ display: "grid", gap: 8 }}>
+            {pools.slice(0, 5).map((pl) => (
+              <div key={pl.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 10, border: "1px solid var(--border)", borderRadius: 10, flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <strong>📍 Pincode {pl.pincode} · {pl.targetDate}</strong>
+                  <div style={{ fontSize: 12.5, color: "#64748b" }}>
+                    {pl.joinedCount}/{pl.minHomes} homes joined · {pl.discountPct}% OFF · {pl.status}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={async () => {
+                    try {
+                      await api().post(`/group-pools/${pl.id}/join`, {});
+                      setMsg({ text: "Joined Mohalla Group Pool!", kind: "ok" });
+                      await loadAll();
+                    } catch (e) {
+                      setMsg({ text: (e as Error).message, kind: "err" });
+                    }
+                  }}
+                >
+                  Join Pool
+                </button>
               </div>
             ))}
           </div>

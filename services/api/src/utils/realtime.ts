@@ -5,7 +5,8 @@ export type RealtimeEventType =
   | "chat_message"
   | "location_update"
   | "notification"
-  | "job_bid";
+  | "job_bid"
+  | "call_signal";
 
 export interface RealtimePayload {
   type: RealtimeEventType;

@@ -105,3 +105,74 @@ export function publicFileUrl(filename: string) {
 export function kycFileUrl(filename: string) {
   return `/api/v1/files/kyc/${filename}`;
 }
+
+const ALLOWED_AUDIO_EXT: Record<string, string> = {
+  "audio/webm": ".webm",
+  "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/aac": ".m4a",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/wav": ".wav",
+  "audio/wave": ".wav",
+};
+
+function hasValidAudioHeader(filePath: string, ext: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 4) return false;
+    if (ext === ".webm") return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    if (ext === ".ogg") return buf.slice(0, 4).toString("ascii") === "OggS";
+    if (ext === ".wav") return buf.slice(0, 4).toString("ascii") === "RIFF" && bytesRead >= 12 && buf.slice(8, 12).toString("ascii") === "WAVE";
+    if (ext === ".m4a") return bytesRead >= 8 && buf.slice(4, 8).toString("ascii") === "ftyp";
+    if (ext === ".mp3") return buf.slice(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function parseAudioUpload(req: FastifyRequest): Promise<{
+  fields: Record<string, string>;
+  audioFilename: string;
+}> {
+  if (!req.isMultipart()) {
+    throw new Error("Multipart form-data required for voice note");
+  }
+  const fields: Record<string, string> = {};
+  let audioFilename = "";
+
+  for await (const part of req.parts()) {
+    if (part.type === "file") {
+      const baseMime = (part.mimetype || "").split(";")[0].trim().toLowerCase();
+      const ext = ALLOWED_AUDIO_EXT[baseMime];
+      if (!ext) {
+        part.file.resume();
+        throw new Error("Unsupported audio format. Use WebM, M4A, MP3, OGG, or WAV.");
+      }
+      const safe = `voice-${Date.now()}-${crypto.randomUUID()}${ext}`;
+      const fullPath = path.join(publicDir, safe);
+      await pipeline(part.file, fs.createWriteStream(fullPath));
+      const stat = fs.statSync(fullPath);
+      if (part.file.truncated || stat.size > 2 * 1024 * 1024) {
+        fs.unlink(fullPath, () => {});
+        throw new Error("Voice note exceeds 2MB size limit");
+      }
+      if (!hasValidAudioHeader(fullPath, ext)) {
+        fs.unlink(fullPath, () => {});
+        throw new Error("Voice note file header does not match declared audio type");
+      }
+      audioFilename = safe;
+    } else {
+      fields[part.fieldname] = String(part.value ?? "");
+    }
+  }
+
+  if (!audioFilename) {
+    throw new Error("Missing audio file");
+  }
+  return { fields, audioFilename };
+}

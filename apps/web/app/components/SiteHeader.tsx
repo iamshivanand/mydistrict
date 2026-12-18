@@ -91,9 +91,37 @@ export function SiteHeader() {
   }, []);
 
   useRealtime(
-    (type) => {
+    (type, data) => {
+      if (type === "call_signal") {
+        window.dispatchEvent(new CustomEvent("md-call-signal", { detail: data }));
+        return;
+      }
       if (type === "notification" || type === "booking_update" || type === "job_bid") {
         void syncAuth();
+        if (typeof window !== "undefined") {
+          try {
+            const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+            if (Ctx) {
+              const ctx = new Ctx();
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.frequency.value = 660;
+              gain.gain.value = 0.05;
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start();
+              osc.stop(ctx.currentTime + 0.14);
+            }
+          } catch {
+            // ignore audio context block
+          }
+          if ("Notification" in window && Notification.permission === "granted") {
+            const d = (data ?? {}) as { title?: string; body?: string };
+            if (d.title) {
+              new Notification(d.title, { body: d.body || "Open MyDistrict for live details." });
+            }
+          }
+        }
       }
     },
     Boolean(user)
@@ -120,6 +148,7 @@ export function SiteHeader() {
   const navItems = [
     { href: "/", label: t.home },
     { href: "/providers", label: t.services },
+    { href: "/care-pass", label: "👑 Care Pass" },
     { href: "/events", label: t.events || "Events" },
     { href: "/jobs", label: t.jobs || "Jobs" },
     ...(user
@@ -230,13 +259,24 @@ export function SiteHeader() {
                     boxShadow: "0 14px 32px rgba(15,23,42,0.14)",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 6 }}>
                     <strong style={{ fontSize: 14 }}>Notifications</strong>
-                    {unread > 0 && (
-                      <button type="button" className="btn btn-outline btn-sm" onClick={markAllRead}>
-                        Mark all read
-                      </button>
-                    )}
+                    <div style={{ display: "flex", gap: 6 }}>
+                      {typeof window !== "undefined" && "Notification" in window && Notification.permission !== "granted" && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => void Notification.requestPermission()}
+                        >
+                          Enable Push
+                        </button>
+                      )}
+                      {unread > 0 && (
+                        <button type="button" className="btn btn-outline btn-sm" onClick={markAllRead}>
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {notifs.length === 0 ? (
                     <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>No notifications yet.</p>

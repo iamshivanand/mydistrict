@@ -11,6 +11,8 @@ import { resolveServiceBlueprint } from "@mydistrict/shared-types";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { useRealtime } from "../../lib/useRealtime";
 import { useWebLang } from "../../lib/i18n";
+import { VoiceNoteRecorder } from "../components/VoiceNoteRecorder";
+import { MaskedCallModal } from "../components/MaskedCallModal";
 
 interface ProviderService {
   serviceId: string;
@@ -132,7 +134,11 @@ export default function ProviderDashboardPage() {
   const [quotePriceByBooking, setQuotePriceByBooking] = useState<Record<string, string>>({});
   const [quoteNoteByBooking, setQuoteNoteByBooking] = useState<Record<string, string>>({});
   const [chatId, setChatId] = useState<string | null>(null);
-  const [chatMsgs, setChatMsgs] = useState<{ id: string; senderRole: string; body: string }[]>([]);
+  const [chatMsgs, setChatMsgs] = useState<{ id: string; senderRole: string; kind?: string; body: string; audioUrl?: string | null }[]>([]);
+  const [callTarget, setCallTarget] = useState<{ bookingId: string; peerLabel: string } | null>(null);
+  const [growthSettings, setGrowthSettings] = useState({ comboDiscountEnabled: true, comboDiscountPct: 10, acceptsGroupBookings: true, groupDiscountPct: 10 });
+  const [growthCaps, setGrowthCaps] = useState({ maxComboDiscountPct: 20, maxGroupDiscountPct: 15 });
+  const [demandHints, setDemandHints] = useState<Array<{ term: string; searches: number; zeroResults: number }>>([]);
   const [chatText, setChatText] = useState("");
   const [catalogCats, setCatalogCats] = useState<CatalogCategoryOption[]>([]);
   const [addSvcId, setAddSvcId] = useState("");
@@ -222,6 +228,33 @@ export default function ProviderDashboardPage() {
         map[s.serviceId] = String(s.price);
       }
       setPrices(map);
+      const profAny = statusRes.profile as (ProviderProfile & {
+        comboDiscountEnabled?: boolean;
+        comboDiscountPct?: number;
+        acceptsGroupBookings?: boolean;
+        groupDiscountPct?: number;
+      }) | null;
+      if (profAny) {
+        setGrowthSettings({
+          comboDiscountEnabled: profAny.comboDiscountEnabled ?? true,
+          comboDiscountPct: profAny.comboDiscountPct ?? 10,
+          acceptsGroupBookings: profAny.acceptsGroupBookings ?? true,
+          groupDiscountPct: profAny.groupDiscountPct ?? 10,
+        });
+      }
+      api().get<{ config?: { maxComboDiscountPct?: number; maxGroupDiscountPct?: number } }>("/platform/public")
+        .then((p) => {
+          if (p.config) {
+            setGrowthCaps({
+              maxComboDiscountPct: p.config.maxComboDiscountPct ?? 20,
+              maxGroupDiscountPct: p.config.maxGroupDiscountPct ?? 15,
+            });
+          }
+        })
+        .catch(() => {});
+      api().get<{ hints: Array<{ term: string; searches: number; zeroResults: number }> }>("/providers/me/demand-hints")
+        .then((h) => setDemandHints(h.hints ?? []))
+        .catch(() => {});
     } catch (err) {
       setMsg({ text: (err as Error).message, kind: "err" });
     } finally {
@@ -985,6 +1018,15 @@ export default function ProviderDashboardPage() {
                       ))}
                     </select>
                   )}
+                  {["CONFIRMED", "IN_PROGRESS"].includes(b.status) && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setCallTarget({ bookingId: b.id, peerLabel: b.consumer?.name || "Customer" })}
+                    >
+                      📞 Safe Call
+                    </button>
+                  )}
                   {b.status === "CONFIRMED" && !b.providerCheckedInAt && (
                     <button type="button" className="btn btn-outline btn-sm" onClick={() => checkInOnMyWay(b.id)}>
                       🚗 On My Way
@@ -1081,11 +1123,22 @@ export default function ProviderDashboardPage() {
                       {chatMsgs.map((m) => (
                         <div key={m.id} style={{ padding: "6px 10px", borderRadius: 8, background: m.senderRole === "PROVIDER" ? "var(--primary-soft)" : "#f1f5f9", fontSize: 13 }}>
                           <strong>{m.senderRole === "PROVIDER" ? "You" : "Customer"}:</strong> {m.body}
+                          {m.kind === "VOICE" && m.audioUrl && (
+                            <audio controls src={`${API_FILES}${m.audioUrl}`} style={{ display: "block", width: "100%", height: 32, marginTop: 6 }} />
+                          )}
                         </div>
                       ))}
                     </div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input className="input" placeholder="Message customer…" value={chatText} onChange={(e) => setChatText(e.target.value)} />
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Message customer…" value={chatText} onChange={(e) => setChatText(e.target.value)} />
+                      <VoiceNoteRecorder
+                        bookingId={b.id}
+                        onUploaded={async () => {
+                          const r = await api().get<{ messages: typeof chatMsgs }>(`/bookings/${b.id}/messages`);
+                          setChatMsgs(r.messages ?? []);
+                        }}
+                        onError={(e) => setMsg({ text: e, kind: "err" })}
+                      />
                       <button type="button" className="btn btn-sm" onClick={() => sendChat(b.id)}>Send</button>
                     </div>
                   </div>
@@ -1479,6 +1532,82 @@ export default function ProviderDashboardPage() {
         </form>
       </section>
 
+      {/* Bounded Combo & Group Discount Settings + Local Demand Hints */}
+      <section className="card" style={{ display: "grid", gap: 14 }}>
+        <div>
+          <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>🎯 Combo &amp; Mohalla Group Offers</h2>
+          <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+            Attract multi-service &amp; neighborhood bookings within Super Admin limits (Max Combo {growthCaps.maxComboDiscountPct}%, Max Group {growthCaps.maxGroupDiscountPct}%).
+          </p>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, padding: 10, border: "1px solid var(--border)", borderRadius: 10 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13.5 }}>
+              <input
+                type="checkbox"
+                checked={growthSettings.comboDiscountEnabled}
+                onChange={(e) => setGrowthSettings({ ...growthSettings, comboDiscountEnabled: e.target.checked })}
+              />
+              Multi-Service Combo Off (%)
+            </span>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={growthCaps.maxComboDiscountPct}
+              value={growthSettings.comboDiscountPct}
+              onChange={(e) => setGrowthSettings({ ...growthSettings, comboDiscountPct: Math.min(growthCaps.maxComboDiscountPct, Math.max(0, Number(e.target.value))) })}
+            />
+          </label>
+          <label style={{ display: "grid", gap: 6, padding: 10, border: "1px solid var(--border)", borderRadius: 10 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13.5 }}>
+              <input
+                type="checkbox"
+                checked={growthSettings.acceptsGroupBookings}
+                onChange={(e) => setGrowthSettings({ ...growthSettings, acceptsGroupBookings: e.target.checked })}
+              />
+              Accept Mohalla Group Pools (%)
+            </span>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={growthCaps.maxGroupDiscountPct}
+              value={growthSettings.groupDiscountPct}
+              onChange={(e) => setGrowthSettings({ ...growthSettings, groupDiscountPct: Math.min(growthCaps.maxGroupDiscountPct, Math.max(0, Number(e.target.value))) })}
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          style={{ width: "fit-content" }}
+          onClick={async () => {
+            try {
+              await api().patch("/providers/me/growth-settings", growthSettings);
+              setMsg({ text: "Combo & Group offer settings saved!", kind: "ok" });
+            } catch (e) {
+              setMsg({ text: (e as Error).message, kind: "err" });
+            }
+          }}
+        >
+          Save Offer Settings
+        </button>
+
+        {demandHints.length > 0 && (
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+            <strong style={{ fontSize: 14 }}>🔥 Local Search Demand Hints in Your District</strong>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              {demandHints.map((h) => (
+                <span key={h.term} className="pill pill-amber">
+                  &ldquo;{h.term}&rdquo; · {h.searches} searches ({h.zeroResults} unmet)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Customer Reviews & Reply */}
       {provReviews.length > 0 && (
         <section className="card" style={{ display: "grid", gap: 10 }}>
@@ -1512,6 +1641,13 @@ export default function ProviderDashboardPage() {
         </section>
       )}
       </>
+      )}
+      {callTarget && (
+        <MaskedCallModal
+          bookingId={callTarget.bookingId}
+          peerLabel={callTarget.peerLabel}
+          onClose={() => setCallTarget(null)}
+        />
       )}
     </div>
   );

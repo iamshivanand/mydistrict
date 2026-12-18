@@ -129,6 +129,7 @@ model User {
   jobBids         JobBid[]         @relation("ProviderJobBids")
   pushTokens      DevicePushToken[]
   technicianProfiles ProviderStaff[] @relation("TechnicianAccounts")
+  carePasses      UserCarePass[]
 
   @@index([referralCode])
 }
@@ -247,6 +248,10 @@ model ProviderProfile {
   creditBalance   Int      @default(500)
   reliabilityScore Int     @default(100)
   consecutiveMissedSla Int @default(0)
+  comboDiscountEnabled Boolean @default(true)
+  comboDiscountPct Int     @default(10)
+  acceptsGroupBookings Boolean @default(true)
+  groupDiscountPct Int     @default(10)
   creditEntries   ProviderCreditLedger[]
 }
 
@@ -374,6 +379,10 @@ model Booking {
   couponCode          String?
   discountAmount      Int           @default(0)
   walletUsed          Int           @default(0)
+  cartItems           Json?
+  bundleDiscount      Int           @default(0)
+  groupPoolId         String?
+  carePassApplied     Boolean       @default(false)
   completionOtp       String
   acceptDeadlineAt    DateTime?
   reassignedCount     Int           @default(0)
@@ -383,20 +392,24 @@ model Booking {
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
-  review   Review?
-  messages BookingMessage[]
+  review       Review?
+  messages     BookingMessage[]
+  callSessions BookingCallSession[]
 
   @@index([assignedTechnicianUserId, status])
 }
 
 model BookingMessage {
-  id         String   @id @default(cuid())
-  bookingId  String
-  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  senderId   String
-  senderRole String
-  body       String
-  createdAt  DateTime @default(now())
+  id               String   @id @default(cuid())
+  bookingId        String
+  booking          Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  senderId         String
+  senderRole       String
+  kind             String   @default("TEXT")
+  body             String
+  audioUrl         String?
+  audioDurationSec Int?
+  createdAt        DateTime @default(now())
 
   @@index([bookingId, createdAt])
 }
@@ -847,4 +860,123 @@ model ProviderCreditLedger {
   createdAt         DateTime        @default(now())
 
   @@index([providerProfileId, createdAt])
+}
+
+model PlatformConfig {
+  id                      String   @id @default(cuid())
+  key                     String   @unique @default("global")
+  platformFeePct          Int      @default(5)
+  leadFeePct              Int      @default(10)
+  leadFeeMin              Int      @default(20)
+  leadFeeMax              Int      @default(150)
+  referralRewardAmount    Int      @default(100)
+  defaultSlaMinutes       Int      @default(30)
+  defaultWarrantyDays     Int      @default(7)
+  defaultComboDiscountPct Int      @default(10)
+  maxComboDiscountPct     Int      @default(20)
+  groupPoolMinHomes       Int      @default(3)
+  maxGroupDiscountPct     Int      @default(15)
+  maskedCallEnabled       Boolean  @default(true)
+  voiceNotesEnabled       Boolean  @default(true)
+  carePassEnabled         Boolean  @default(true)
+  groupPoolsEnabled       Boolean  @default(true)
+  maxVoiceNoteSec         Int      @default(30)
+  maxCallMinutes          Int      @default(10)
+  updatedById             String?
+  updatedAt               DateTime @updatedAt
+}
+
+model CarePassPlan {
+  id                 String         @id @default(cuid())
+  code               String         @unique
+  name               String
+  tagline            String?
+  price              Int
+  durationDays       Int
+  prioritySlaMinutes Int            @default(15)
+  warrantyDays       Int            @default(15)
+  freeInspections    Int            @default(1)
+  zeroConvenienceFee Boolean        @default(true)
+  active             Boolean        @default(true)
+  sortOrder          Int            @default(0)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  subscriptions      UserCarePass[]
+}
+
+model UserCarePass {
+  id                  String       @id @default(cuid())
+  userId              String
+  user                User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId              String
+  plan                CarePassPlan @relation(fields: [planId], references: [id])
+  planSnapshot        Json
+  status              String       @default("ACTIVE")
+  pricePaid           Int
+  startsAt            DateTime     @default(now())
+  expiresAt           DateTime
+  freeInspectionsLeft Int          @default(0)
+  coveredMembers      Json?
+  createdAt           DateTime     @default(now())
+
+  @@index([userId, status])
+}
+
+model BookingCallSession {
+  id          String    @id @default(cuid())
+  bookingId   String
+  booking     Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  callerId    String
+  calleeId    String
+  status      String    @default("RINGING")
+  startedAt   DateTime?
+  endedAt     DateTime?
+  durationSec Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([bookingId, status])
+}
+
+model GroupBookingPool {
+  id            String   @id @default(cuid())
+  creatorId     String
+  districtId    String
+  categoryId    String
+  pincode       String
+  targetDate    String
+  minHomes      Int      @default(3)
+  discountPct   Int      @default(15)
+  memberUserIds String[] @default([])
+  status        String   @default("OPEN")
+  createdAt     DateTime @default(now())
+
+  @@index([districtId, status])
+  @@index([pincode, categoryId, status])
+}
+
+model SearchDemandLog {
+  id          String   @id @default(cuid())
+  districtId  String?
+  pincode     String?
+  categoryId  String?
+  query       String?
+  resultCount Int
+  source      String   @default("WEB")
+  createdAt   DateTime @default(now())
+
+  @@index([districtId, createdAt])
+  @@index([resultCount, createdAt])
+}
+
+model SeoPageOverride {
+  id              String   @id @default(cuid())
+  districtSlug    String
+  categorySlug    String
+  metaTitle       String?
+  metaDescription String?
+  faqJson         Json?
+  updatedById     String?
+  updatedAt       DateTime @updatedAt
+
+  @@unique([districtSlug, categorySlug])
 }

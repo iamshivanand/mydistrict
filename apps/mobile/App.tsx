@@ -41,6 +41,8 @@ function AppInner() {
   const [citySubTab, setCitySubTab] = useState<"events" | "community">("events");
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [voiceFilter, setVoiceFilter] = useState<{ query?: string; categorySlug?: string; urgent?: boolean; nonce: number } | undefined>(undefined);
+  const [liveAlert, setLiveAlert] = useState<{ id: string; title: string; body: string } | null>(null);
+  const [seenAlertId, setSeenAlertId] = useState<string>("");
 
   async function refreshRole(hasToken: boolean) {
     if (!hasToken) {
@@ -75,6 +77,29 @@ function AppInner() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    let active = true;
+    const poll = () => {
+      api
+        .get<{ notifications: Array<{ id: string; title: string; body: string; readAt?: string | null }> }>("/notifications?page=1&limit=1")
+        .then((res) => {
+          if (!active) return;
+          const latest = res.notifications?.[0];
+          if (latest && !latest.readAt && latest.id !== seenAlertId) {
+            setSeenAlertId(latest.id);
+            setLiveAlert({ id: latest.id, title: latest.title, body: latest.body });
+          }
+        })
+        .catch(() => {});
+    };
+    const timer = setInterval(poll, 18_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [loggedIn, seenAlertId]);
 
   function switchTab(next: Tab) {
     setSelectedProvider(null);
@@ -199,6 +224,17 @@ function AppInner() {
         </View>
 
         <View style={styles.body}>
+          {liveAlert ? (
+            <TouchableOpacity
+              onPress={() => setLiveAlert(null)}
+              style={{ backgroundColor: COLORS.primarySoft, borderBottomWidth: 1, borderBottomColor: COLORS.primaryBorder, paddingHorizontal: 14, paddingVertical: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.ink, flex: 1 }} numberOfLines={1}>
+                🔔 {liveAlert.title} — {liveAlert.body}
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: "800", color: COLORS.primary, marginLeft: 8 }}>✕</Text>
+            </TouchableOpacity>
+          ) : null}
           {showBecomeProvider ? (
             <BecomeProviderScreen
               onBack={() => setShowBecomeProvider(false)}

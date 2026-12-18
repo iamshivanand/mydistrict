@@ -8,9 +8,11 @@ import {
   ActivityIndicator,
   Linking,
   Image,
+  Modal,
   StyleSheet,
 } from "react-native";
-import { api, API_FILES, BookingItem, getTokenSync } from "../api";
+import { WebView } from "react-native-webview";
+import { api, API_FILES, BookingItem, getTokenSync, WEB_BASE_URL } from "../api";
 import { MobileCompletionProof } from "../components/service-modules/MobileProviderTools";
 import { SkeletonList } from "../components/SkeletonCard";
 import { useLang } from "../i18n";
@@ -22,6 +24,7 @@ interface Props {
 
 export function BookingsScreen({ onRequireLogin }: Props) {
   const { t } = useLang();
+  const [callBookingId, setCallBookingId] = useState<string | null>(null);
   const [bookings, setBookings] = useState<Array<BookingItem & {
     priceFinal?: number | null;
     priceNote?: string | null;
@@ -455,6 +458,11 @@ export function BookingsScreen({ onRequireLogin }: Props) {
                   <TouchableOpacity style={styles.secondaryBtn} onPress={() => void openChat(item.id)}>
                     <Text style={styles.secondaryText}>💬 {t.chatWithPro}</Text>
                   </TouchableOpacity>
+                  {["CONFIRMED", "IN_PROGRESS"].includes(item.status) ? (
+                    <TouchableOpacity style={styles.secondaryBtn} onPress={() => setCallBookingId(item.id)}>
+                      <Text style={styles.secondaryText}>📞 Safe Call</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {item.status === "REQUESTED" ? (
                     <TouchableOpacity style={styles.secondaryBtn} onPress={() => void reassignBooking(item.id)}>
                       <Text style={styles.secondaryText}>🔄 Switch Pro</Text>
@@ -610,6 +618,23 @@ export function BookingsScreen({ onRequireLogin }: Props) {
           }}
         />
       )}
+      <Modal visible={Boolean(callBookingId)} animationType="slide" onRequestClose={() => setCallBookingId(null)}>
+        <View style={{ flex: 1, backgroundColor: COLORS.bg, paddingTop: 36 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
+            <Text style={{ fontWeight: "800", color: COLORS.ink }}>🔒 Masked In-App Call</Text>
+            <TouchableOpacity onPress={() => setCallBookingId(null)} style={styles.secondaryBtn}>
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          {callBookingId ? (
+            <WebView
+              source={{ uri: `${WEB_BASE_URL}/call/${callBookingId}?token=${encodeURIComponent(getTokenSync() ?? "")}` }}
+              mediaPlaybackRequiresUserAction={false}
+              allowsInlineMediaPlayback
+            />
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }

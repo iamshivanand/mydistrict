@@ -24,6 +24,7 @@ function resolveApiUrl(): string {
 
 export const API_URL = resolveApiUrl();
 export const API_FILES = API_URL.replace(/\/api\/v1\/?$/, "");
+export const WEB_BASE_URL = process.env.EXPO_PUBLIC_WEB_URL || API_FILES.replace(":4000", ":3000");
 
 let cachedToken: string | null = null;
 let cachedRefreshToken: string | null = null;
@@ -141,6 +142,8 @@ export interface ProviderSummary {
   reliabilityScore?: number;
   completedJobsCount?: number;
   nextAvailableLabel?: string;
+  comboDiscountEnabled?: boolean;
+  comboDiscountPct?: number;
   isEmergencyReady?: boolean;
   pincodeCode?: string | null;
   credentials?: SkillCredential[];

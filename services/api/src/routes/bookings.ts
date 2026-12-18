@@ -1,21 +1,28 @@
 import crypto from "crypto";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../utils/db";
-import { CreateBookingSchema, ReviewReplySchema, ReviewSchema } from "@mydistrict/shared-types";
+import { CreateBookingSchema, ReviewReplySchema, ReviewSchema, CallSignalSchema, computeCartBundlePricing } from "@mydistrict/shared-types";
 import { requireAuth } from "../middleware/auth";
 import { validate } from "../middleware/validate";
-import { parseMultipartForm, publicFileUrl } from "../middleware/upload";
+import { parseMultipartForm, parseAudioUpload, publicFileUrl } from "../middleware/upload";
 import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { emitToUser } from "../utils/realtime";
 import { notifyUser } from "../utils/notify";
 import { reassignBookingIfPossible } from "../utils/bookingSlaWorker";
 import { containsContactInfo } from "../utils/chatGuard";
 import { computeCouponDiscount } from "./coupons";
+import { getPlatformConfig } from "../utils/platformConfig";
 
 const otp6 = () => crypto.randomInt(100000, 1000000).toString();
 
-export function computeLeadFee(priceQuoted: number): number {
-  return Math.min(150, Math.max(20, Math.round(priceQuoted * 0.1)));
+export function computeLeadFee(
+  priceQuoted: number,
+  cfg?: { leadFeePct: number; leadFeeMin: number; leadFeeMax: number }
+): number {
+  const pct = (cfg?.leadFeePct ?? 10) / 100;
+  const min = cfg?.leadFeeMin ?? 20;
+  const max = cfg?.leadFeeMax ?? 150;
+  return Math.min(max, Math.max(min, Math.round(priceQuoted * pct)));
 }
 
 export async function cancelAndRefundBooking(
@@ -125,7 +132,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
       serviceDetails?: Record<string, unknown>;
       couponCode?: string;
       useWallet?: boolean;
+      items?: Array<{ serviceId: string; qty?: number }>;
+      groupPoolId?: string;
     };
+    const config = await getPlatformConfig();
     if (b.providerId === req.userId) {
       return reply.code(400).send({ error: "You cannot book your own service" });
     }
@@ -168,7 +178,41 @@ export default async function bookingRoutes(app: FastifyInstance) {
       }
     }
     const profile = resolveServiceProfile(ps.service.category?.slug, ps.service.category?.name);
-    let quotedTotal = Object.keys(scalarDetails).length > 0 ? computeEstimatedTotal(ps.price, profile, scalarDetails) : ps.price;
+    let baseServicesTotal = ps.price;
+    let bundleDiscount = 0;
+    let cartItemsSnapshot: Array<{ serviceId: string; name: string; price: number; qty: number }> | null = null;
+
+    if (Array.isArray(b.items) && b.items.length > 0) {
+      const requestedIds = Array.from(new Set(b.items.map((x) => x.serviceId).filter(Boolean)));
+      const provSvcs = await prisma.providerService.findMany({
+        where: { providerId: providerUser.providerProfile.id, serviceId: { in: requestedIds }, active: true },
+        include: { service: true },
+      });
+      const svcMap = new Map(provSvcs.map((s) => [s.serviceId, s]));
+      const cartRows: Array<{ serviceId: string; name: string; price: number; qty: number }> = [];
+      for (const item of b.items) {
+        const matched = svcMap.get(item.serviceId);
+        if (matched) {
+          cartRows.push({
+            serviceId: matched.serviceId,
+            name: matched.service.name,
+            price: matched.price,
+            qty: Math.max(1, Math.min(10, Math.round(item.qty ?? 1))),
+          });
+        }
+      }
+      if (cartRows.length > 0) {
+        const allowedComboPct = providerUser.providerProfile.comboDiscountEnabled
+          ? Math.min(providerUser.providerProfile.comboDiscountPct, config.maxComboDiscountPct)
+          : 0;
+        const summary = computeCartBundlePricing(cartRows, allowedComboPct);
+        baseServicesTotal = summary.totalAfterBundle;
+        bundleDiscount = summary.bundleDiscount;
+        cartItemsSnapshot = cartRows;
+      }
+    }
+
+    let quotedTotal = Object.keys(scalarDetails).length > 0 ? computeEstimatedTotal(baseServicesTotal, profile, scalarDetails) : baseServicesTotal;
     const blueprint = resolveServiceBlueprint(
       ps.service.category?.slug,
       ps.service.category?.name,
@@ -205,6 +249,30 @@ export default async function bookingRoutes(app: FastifyInstance) {
       appliedCouponCode = code;
     }
 
+    let groupPoolIdApplied: string | null = null;
+    if (b.groupPoolId && config.groupPoolsEnabled && providerUser.providerProfile.acceptsGroupBookings) {
+      const pool = await prisma.groupBookingPool.findUnique({ where: { id: b.groupPoolId } });
+      if (pool && pool.status === "UNLOCKED" && pool.memberUserIds.includes(req.userId!)) {
+        const groupPct = Math.min(
+          pool.discountPct,
+          providerUser.providerProfile.groupDiscountPct,
+          config.maxGroupDiscountPct
+        );
+        const groupOff = Math.round((quotedTotal * Math.max(0, groupPct)) / 100);
+        discountAmount += groupOff;
+        groupPoolIdApplied = pool.id;
+      }
+    }
+
+    const activeCarePass = config.carePassEnabled
+      ? await prisma.userCarePass.findFirst({
+          where: { userId: req.userId!, status: "ACTIVE", expiresAt: { gt: new Date() } },
+          orderBy: { expiresAt: "desc" },
+        })
+      : null;
+    const carePassApplied = Boolean(activeCarePass);
+    const carePassSnap = (activeCarePass?.planSnapshot ?? {}) as { prioritySlaMinutes?: number; warrantyDays?: number };
+
     const consumer = await prisma.user.findUnique({ where: { id: req.userId! } });
     if (consumer?.cancellationAbuseFlag && b.paymentMode === "OFFLINE") {
       return reply.code(400).send({
@@ -231,7 +299,11 @@ export default async function bookingRoutes(app: FastifyInstance) {
     const scheduledDate = new Date(b.scheduledAt);
     const slotStart = new Date(scheduledDate.getTime() - 59 * 60_000);
     const slotEnd = new Date(scheduledDate.getTime() + 59 * 60_000);
-    const slaMinutes = b.isUrgent ? 5 : 15;
+    const slaMinutes = b.isUrgent
+      ? 5
+      : carePassApplied
+        ? Math.min(config.defaultSlaMinutes, carePassSnap.prioritySlaMinutes ?? 15)
+        : config.defaultSlaMinutes;
     const acceptDeadlineAt = new Date(Date.now() + slaMinutes * 60_000);
 
     const txResult = await prisma.$transaction(async (tx) => {
@@ -276,6 +348,10 @@ export default async function bookingRoutes(app: FastifyInstance) {
           discountAmount,
           walletUsed,
           tokenAmount,
+          cartItems: (cartItemsSnapshot ?? undefined) as never,
+          bundleDiscount,
+          groupPoolId: groupPoolIdApplied,
+          carePassApplied,
           isUrgent: Boolean(b.isUrgent),
           recipientName: b.recipientName ?? null,
           recipientPhone: null,
@@ -406,21 +482,27 @@ export default async function bookingRoutes(app: FastifyInstance) {
         }
         finalAmount = Math.round(parsedFinal);
       }
+      const config = await getPlatformConfig();
+      const warrantyDays = booking.carePassApplied ? 15 : config.defaultWarrantyDays;
       const updated = await prisma.$transaction(async (tx) => {
         const u = await tx.booking.update({
           where: { id: booking.id },
           data: {
             status: "COMPLETED",
-            warrantyUntil: new Date(Date.now() + 7 * 86_400_000),
+            warrantyUntil: new Date(Date.now() + warrantyDays * 86_400_000),
             ...(finalAmount !== undefined ? { priceFinal: finalAmount } : {}),
             ...(priceNote ? { priceNote: priceNote.slice(0, 200) } : {}),
             paymentStatus: booking.paymentMode === "OFFLINE" ? "CASH_COLLECTED" : booking.paymentStatus,
           },
         });
+        await tx.bookingCallSession.updateMany({
+          where: { bookingId: booking.id, status: { in: ["RINGING", "ACTIVE"] } },
+          data: { status: "ENDED", endedAt: new Date() },
+        });
 
         const gross = u.priceFinal ?? u.priceQuoted;
         if (booking.paymentMode === "ONLINE" && booking.paymentStatus === "PAID" && gross > 0) {
-          const fee = Math.round(gross * 0.05);
+          const fee = Math.round(gross * (config.platformFeePct / 100));
           const net = Math.max(0, gross - fee);
           await tx.payoutSettlement.create({
             data: {
@@ -438,15 +520,16 @@ export default async function bookingRoutes(app: FastifyInstance) {
         const completedCount = await tx.booking.count({
           where: { consumerId: booking.consumerId, status: "COMPLETED" },
         });
-        if (completedCount === 1) {
+        const rewardAmt = config.referralRewardAmount;
+        if (completedCount === 1 && rewardAmt > 0) {
           const cons = await tx.user.findUnique({ where: { id: booking.consumerId } });
           if (cons?.referredById) {
-            await tx.user.update({ where: { id: cons.id }, data: { walletBalance: { increment: 100 } } });
-            await tx.user.update({ where: { id: cons.referredById }, data: { walletBalance: { increment: 100 } } });
+            await tx.user.update({ where: { id: cons.id }, data: { walletBalance: { increment: rewardAmt } } });
+            await tx.user.update({ where: { id: cons.referredById }, data: { walletBalance: { increment: rewardAmt } } });
             await tx.walletLedger.createMany({
               data: [
-                { userId: cons.id, amount: 100, type: "CREDIT", reason: "Referral welcome bonus", bookingId: booking.id },
-                { userId: cons.referredById, amount: 100, type: "CREDIT", reason: `Referral reward for ${cons.name || "Referred friend"}`, bookingId: booking.id },
+                { userId: cons.id, amount: rewardAmt, type: "CREDIT", reason: "Referral welcome bonus", bookingId: booking.id },
+                { userId: cons.referredById, amount: rewardAmt, type: "CREDIT", reason: `Referral reward for ${cons.name || "Referred friend"}`, bookingId: booking.id },
               ],
             });
           }
@@ -464,7 +547,8 @@ export default async function bookingRoutes(app: FastifyInstance) {
     }
 
     if (status === "CONFIRMED") {
-      const leadFee = computeLeadFee(booking.priceQuoted);
+      const config = await getPlatformConfig();
+      const leadFee = computeLeadFee(booking.priceQuoted, config);
       const confirmTx = await prisma.$transaction(async (tx) => {
         const prof = await tx.providerProfile.findUnique({ where: { userId: booking.providerId } });
         if (!prof) return { error: "Provider profile not found", code: "NOT_FOUND" as const };
@@ -1003,4 +1087,168 @@ export default async function bookingRoutes(app: FastifyInstance) {
     }
     return { booking: updated };
   });
+
+  // Voice Note in Platform Chat (strictly booking participants, respects Super Admin kill-switch)
+  app.post("/:id/messages/voice", { preHandler: [requireAuth] }, async (req, reply) => {
+    const config = await getPlatformConfig();
+    if (!config.voiceNotesEnabled) {
+      return reply.code(403).send({ error: "Voice notes are currently paused by platform admin" });
+    }
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) return reply.code(404).send({ error: "Booking not found" });
+    const isConsumer = booking.consumerId === req.userId;
+    const isProvider = booking.providerId === req.userId;
+    const isTech = booking.assignedTechnicianUserId === req.userId;
+    if (!isConsumer && !isProvider && !isTech) {
+      return reply.code(403).send({ error: "Forbidden" });
+    }
+
+    let uploaded: { fields: Record<string, string>; audioFilename: string };
+    try {
+      uploaded = await parseAudioUpload(req);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message || "Invalid voice note" });
+    }
+
+    const durationSec = Math.min(
+      config.maxVoiceNoteSec,
+      Math.max(1, Math.round(Number(uploaded.fields.durationSec ?? 5) || 5))
+    );
+    const senderRole = isConsumer ? "CONSUMER" : isTech ? "TECHNICIAN" : "PROVIDER";
+    const audioUrl = publicFileUrl(uploaded.audioFilename);
+    const message = await prisma.bookingMessage.create({
+      data: {
+        bookingId: id,
+        senderId: req.userId!,
+        senderRole,
+        kind: "VOICE",
+        body: `🎙️ Voice note (${durationSec}s)`,
+        audioUrl,
+        audioDurationSec: durationSec,
+      },
+    });
+
+    const recipientIds = isConsumer
+      ? Array.from(new Set([booking.providerId, ...(booking.assignedTechnicianUserId ? [booking.assignedTechnicianUserId] : [])]))
+      : [booking.consumerId];
+    for (const rid of recipientIds) {
+      emitToUser(rid, "chat_message", { bookingId: id, message });
+      await notifyUser(rid, {
+        title: "🎙️ New Voice Note",
+        body: `${senderRole === "CONSUMER" ? "Customer" : "Provider"} sent a ${durationSec}s voice note.`,
+        payload: { bookingId: id, type: "voice_note" },
+        channels: ["IN_APP", "PUSH"],
+      });
+    }
+    return reply.code(201).send({ message });
+  });
+
+  // In-App Masked Call Signaling (WebRTC via SSE — Zero Phone Number Sharing)
+  app.get("/:id/call/active", { preHandler: [requireAuth] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) return reply.code(404).send({ error: "Booking not found" });
+    if (
+      booking.consumerId !== req.userId &&
+      booking.providerId !== req.userId &&
+      booking.assignedTechnicianUserId !== req.userId
+    ) {
+      return reply.code(403).send({ error: "Forbidden" });
+    }
+    const session = await prisma.bookingCallSession.findFirst({
+      where: { bookingId: id, status: { in: ["RINGING", "ACTIVE"] } },
+      orderBy: { createdAt: "desc" },
+    });
+    return { session };
+  });
+
+  app.post(
+    "/:id/call/signal",
+    { preHandler: [requireAuth, validate(CallSignalSchema)] },
+    async (req, reply) => {
+      const config = await getPlatformConfig();
+      if (!config.maskedCallEnabled) {
+        return reply.code(403).send({ error: "In-app masked calling is currently paused by platform admin" });
+      }
+      const { id } = req.params as { id: string };
+      const booking = await prisma.booking.findUnique({ where: { id } });
+      if (!booking) return reply.code(404).send({ error: "Booking not found" });
+      const isConsumer = booking.consumerId === req.userId;
+      const isProvider = booking.providerId === req.userId || booking.assignedTechnicianUserId === req.userId;
+      if (!isConsumer && !isProvider) {
+        return reply.code(403).send({ error: "Forbidden" });
+      }
+      if (!["CONFIRMED", "IN_PROGRESS"].includes(booking.status)) {
+        return reply.code(403).send({
+          error: "Masked in-app calling is only available while booking is CONFIRMED or IN_PROGRESS",
+        });
+      }
+
+      const { action, payload, sessionId } = req.body as {
+        action: "offer" | "answer" | "ice" | "hangup" | "reject";
+        payload?: unknown;
+        sessionId?: string;
+      };
+      const peerId = isConsumer
+        ? booking.assignedTechnicianUserId || booking.providerId
+        : booking.consumerId;
+
+      let activeSession = sessionId
+        ? await prisma.bookingCallSession.findUnique({ where: { id: sessionId } })
+        : await prisma.bookingCallSession.findFirst({
+            where: { bookingId: id, status: { in: ["RINGING", "ACTIVE"] } },
+            orderBy: { createdAt: "desc" },
+          });
+
+      if (action === "offer") {
+        await prisma.bookingCallSession.updateMany({
+          where: { bookingId: id, status: { in: ["RINGING", "ACTIVE"] } },
+          data: { status: "ENDED", endedAt: new Date() },
+        });
+        activeSession = await prisma.bookingCallSession.create({
+          data: {
+            bookingId: id,
+            callerId: req.userId!,
+            calleeId: peerId,
+            status: "RINGING",
+          },
+        });
+        await notifyUser(peerId, {
+          title: "📞 Incoming Masked Call",
+          body: `Your ${isConsumer ? "customer" : "service pro"} is calling inside MyDistrict (numbers hidden).`,
+          payload: { bookingId: id, sessionId: activeSession.id, type: "incoming_call" },
+          channels: ["IN_APP", "PUSH"],
+        });
+      } else if (action === "answer" && activeSession) {
+        activeSession = await prisma.bookingCallSession.update({
+          where: { id: activeSession.id },
+          data: { status: "ACTIVE", startedAt: new Date() },
+        });
+      } else if ((action === "hangup" || action === "reject") && activeSession) {
+        const now = new Date();
+        const durationSec = activeSession.startedAt
+          ? Math.max(0, Math.round((now.getTime() - activeSession.startedAt.getTime()) / 1000))
+          : 0;
+        activeSession = await prisma.bookingCallSession.update({
+          where: { id: activeSession.id },
+          data: {
+            status: action === "reject" ? "REJECTED" : "ENDED",
+            endedAt: now,
+            durationSec,
+          },
+        });
+      }
+
+      emitToUser(peerId, "call_signal", {
+        bookingId: id,
+        sessionId: activeSession?.id,
+        fromRole: isConsumer ? "CONSUMER" : "PROVIDER",
+        action,
+        payload,
+      });
+
+      return { ok: true, session: activeSession };
+    }
+  );
 }

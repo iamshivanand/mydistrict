@@ -4,6 +4,7 @@ import {
   AddProviderServiceSchema,
   CreateCredentialSchema,
   OnboardProviderSchema,
+  ProviderGrowthSettingsSchema,
   UpdatePricingSchema,
   UpdateSkillCardSchema,
 } from "@mydistrict/shared-types";
@@ -14,6 +15,7 @@ import { generateSkillCardNumber, recomputeProviderSkillTier } from "../utils/sk
 import { buildPaginationMeta, parsePageParams } from "../utils/pagination";
 import { expandSearchTerms } from "../utils/hinglish";
 import { verifyAccess } from "../utils/jwt";
+import { getPlatformConfig } from "../utils/platformConfig";
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -46,6 +48,10 @@ const PUBLIC_PROVIDER_SELECT = {
   workEndHour: true,
   coveredPincodes: true,
   featuredUntil: true,
+  comboDiscountEnabled: true,
+  comboDiscountPct: true,
+  acceptsGroupBookings: true,
+  groupDiscountPct: true,
   skillCardNumber: true,
   experienceYears: true,
   skillHeadline: true,
@@ -200,6 +206,18 @@ export default async function providerRoutes(app: FastifyInstance) {
       });
 
       const sliced = allMatched.slice(skip, skip + limit);
+      if (q?.trim() || categoryId || pincode?.trim()) {
+        void prisma.searchDemandLog.create({
+          data: {
+            districtId: districtId || null,
+            pincode: pincode?.trim() || null,
+            categoryId: categoryId || null,
+            query: q?.trim().slice(0, 100) || null,
+            resultCount: allMatched.length,
+            source: req.headers["x-client-source"] === "mobile" ? "MOBILE" : "WEB",
+          },
+        }).catch(() => {});
+      }
       return {
         providers: await enrichProviderCards(sliced),
         pagination: buildPaginationMeta(page, limit, allMatched.length),
@@ -216,6 +234,18 @@ export default async function providerRoutes(app: FastifyInstance) {
       }),
       prisma.providerProfile.count({ where }),
     ]);
+    if (q?.trim() || categoryId || pincode?.trim()) {
+      void prisma.searchDemandLog.create({
+        data: {
+          districtId: districtId || null,
+          pincode: pincode?.trim() || null,
+          categoryId: categoryId || null,
+          query: q?.trim().slice(0, 100) || null,
+          resultCount: total,
+          source: req.headers["x-client-source"] === "mobile" ? "MOBILE" : "WEB",
+        },
+      }).catch(() => {});
+    }
     return {
       providers: await enrichProviderCards(providers),
       pagination: buildPaginationMeta(page, limit, total),
@@ -835,5 +865,84 @@ export default async function providerRoutes(app: FastifyInstance) {
       });
     }
     return { date: dateStr, available: true, onLeave: false, slots };
+  });
+
+  // Provider: bounded self-serve growth settings (strictly clamped to Super Admin caps)
+  app.patch(
+    "/me/growth-settings",
+    { preHandler: [requireAuth, validate(ProviderGrowthSettingsSchema)] },
+    async (req, reply) => {
+      const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+      if (!profile) return reply.code(404).send({ error: "Provider profile not found" });
+      const config = await getPlatformConfig();
+      const body = req.body as {
+        comboDiscountEnabled?: boolean;
+        comboDiscountPct?: number;
+        acceptsGroupBookings?: boolean;
+        groupDiscountPct?: number;
+      };
+      const clampedCombo =
+        body.comboDiscountPct !== undefined
+          ? Math.max(0, Math.min(config.maxComboDiscountPct, body.comboDiscountPct))
+          : undefined;
+      const clampedGroup =
+        body.groupDiscountPct !== undefined
+          ? Math.max(0, Math.min(config.maxGroupDiscountPct, body.groupDiscountPct))
+          : undefined;
+
+      const updated = await prisma.providerProfile.update({
+        where: { id: profile.id },
+        data: {
+          ...(body.comboDiscountEnabled !== undefined ? { comboDiscountEnabled: body.comboDiscountEnabled } : {}),
+          ...(clampedCombo !== undefined ? { comboDiscountPct: clampedCombo } : {}),
+          ...(body.acceptsGroupBookings !== undefined ? { acceptsGroupBookings: body.acceptsGroupBookings } : {}),
+          ...(clampedGroup !== undefined ? { groupDiscountPct: clampedGroup } : {}),
+        },
+        select: {
+          id: true,
+          comboDiscountEnabled: true,
+          comboDiscountPct: true,
+          acceptsGroupBookings: true,
+          groupDiscountPct: true,
+        },
+      });
+      return {
+        ok: true,
+        settings: updated,
+        caps: {
+          maxComboDiscountPct: config.maxComboDiscountPct,
+          maxGroupDiscountPct: config.maxGroupDiscountPct,
+        },
+      };
+    }
+  );
+
+  // Provider: anonymized local demand hints for Growth tab
+  app.get("/me/demand-hints", { preHandler: [requireAuth] }, async (req, reply) => {
+    const profile = await prisma.providerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!profile) return reply.code(404).send({ error: "Provider profile not found" });
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const logs = await prisma.searchDemandLog.findMany({
+      where: {
+        createdAt: { gte: since },
+        OR: [{ districtId: profile.districtId }, { districtId: null }],
+        query: { not: null },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 120,
+    });
+    const counts = new Map<string, { term: string; searches: number; zeroResults: number }>();
+    for (const l of logs) {
+      const term = (l.query ?? "").trim().toLowerCase();
+      if (!term) continue;
+      const cur = counts.get(term) ?? { term, searches: 0, zeroResults: 0 };
+      cur.searches += 1;
+      if (l.resultCount === 0) cur.zeroResults += 1;
+      counts.set(term, cur);
+    }
+    const hints = Array.from(counts.values())
+      .sort((a, b) => b.zeroResults - a.zeroResults || b.searches - a.searches)
+      .slice(0, 5);
+    return { hints };
   });
 }

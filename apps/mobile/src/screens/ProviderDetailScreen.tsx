@@ -65,6 +65,7 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
   const [reviewsTotal, setReviewsTotal] = useState(0);
   const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
   const [serviceId, setServiceId] = useState<string>(provider.services[0]?.serviceId ?? "");
+  const [cartQtyMap, setCartQtyMap] = useState<Record<string, number>>({});
   const [selectedDate, setSelectedDate] = useState<string>(dates[1].date);
   const [slots, setSlots] = useState<SlotItem[]>([]);
   const [slotUnavailableReason, setSlotUnavailableReason] = useState<string | null>(null);
@@ -258,9 +259,13 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
         ...serviceDetails,
         ...(addOnList.length > 0 ? { addOns: addOnList } : {}),
       };
+      const items = Object.entries(cartQtyMap)
+        .filter(([, q]) => q > 0)
+        .map(([sid, qty]) => ({ serviceId: sid, qty }));
       const res = await api.post<{ booking: { id: string } }>("/bookings", {
         providerId: detail.userId,
         serviceId,
+        ...(items.length > 0 ? { items } : {}),
         scheduledAt: selectedSlotIso,
         addressText: addressText.trim(),
         landmark: landmark.trim(),
@@ -323,6 +328,15 @@ export function ProviderDetailScreen({ provider, onBack, onBooked, onRequireLogi
           services={detail.services}
           serviceId={serviceId}
           onSelectService={setServiceId}
+          cartQtyMap={cartQtyMap}
+          onSetCartQty={(sid, qty) => {
+            setCartQtyMap((prev) => {
+              const next = { ...prev, [sid]: Math.max(0, Math.min(10, qty)) };
+              if (qty > 0) setServiceId(sid);
+              return next;
+            });
+          }}
+          comboDiscountPct={detail.comboDiscountEnabled !== false ? (detail.comboDiscountPct ?? 10) : 0}
           activeService={activeService}
           serviceDetails={serviceDetails}
           onChangeServiceDetails={setServiceDetails}

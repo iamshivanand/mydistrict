@@ -578,5 +578,33 @@ describe("@mydistrict/shared-types — New Request, Query, Param & Envelope Sche
     const fallbackIntent = shared.resolveVoiceIntent("custom gazebo");
     assert.equal(fallbackIntent.categorySlug, undefined);
     assert.equal(fallbackIntent.searchQuery, "custom gazebo");
+
+    // Growth & Governance contracts
+    const singleCart = shared.computeCartBundlePricing([{ price: 500, qty: 1 }], 10);
+    assert.equal(singleCart.comboEligible, false);
+    assert.equal(singleCart.bundleDiscount, 0);
+    assert.equal(singleCart.totalAfterBundle, 500);
+
+    const multiCart = shared.computeCartBundlePricing(
+      [
+        { price: 500, qty: 1 },
+        { price: 300, qty: 1 },
+      ],
+      10
+    );
+    assert.equal(multiCart.comboEligible, true);
+    assert.equal(multiCart.bundleDiscount, 80);
+    assert.equal(multiCart.totalAfterBundle, 720);
+
+    assert.ok(shared.UpdatePlatformConfigSchema.parse({ referralRewardAmount: 150, maskedCallEnabled: false }));
+    assert.equal(shared.UpdatePlatformConfigSchema.safeParse({}).success, false);
+    assert.ok(
+      shared.CarePassPlanSchema.parse({
+        code: "QUARTERLY_299",
+        name: "Family Care Quarterly",
+        price: 299,
+        durationDays: 90,
+      })
+    );
   });
 });

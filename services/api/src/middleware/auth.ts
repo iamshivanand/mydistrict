@@ -65,6 +65,7 @@ export const STAFF_ADMIN_ROLES = [
 ] as const;
 
 export const requireAdmin = [requireAuth, requireAdminToken, requireRole("ADMIN", "SUPER_ADMIN")];
+export const requireSuperAdmin = [requireAuth, requireAdminToken, requireRole("SUPER_ADMIN")];
 export const requireOnboardingAccess = [
   requireAuth,
   requireAdminToken,
@@ -119,8 +120,16 @@ export const FULL_ADMIN_PERMISSIONS = [
   "dashboard:full",
 ] as const;
 
+export const SUPER_ADMIN_ONLY_PERMISSIONS = [
+  "platform:config",
+  "carepass:manage",
+] as const;
+
 export function getRolePermissions(role: string): string[] {
-  if (role === "SUPER_ADMIN" || role === "ADMIN") {
+  if (role === "SUPER_ADMIN") {
+    return [...FULL_ADMIN_PERMISSIONS, ...SUPER_ADMIN_ONLY_PERMISSIONS];
+  }
+  if (role === "ADMIN") {
     return [...FULL_ADMIN_PERMISSIONS];
   }
   if (role === "ONBOARDING_MANAGER") {

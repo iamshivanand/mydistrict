@@ -110,6 +110,10 @@ async function processOutboxBatch() {
   }
 }
 
+export function triggerOutboxNow() {
+  void processOutboxBatch();
+}
+
 export function startNotificationWorker() {
   if (timer) return;
   timer = setInterval(() => {

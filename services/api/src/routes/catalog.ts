@@ -364,4 +364,54 @@ export default async function catalogRoutes(app: FastifyInstance) {
 
     return { suggestion: updated, service: createdService };
   });
+
+  // Public SSR SEO payload for /[district]/[category]
+  app.get("/seo/:districtSlug/:categorySlug", async (req, reply) => {
+    const { districtSlug, categorySlug } = req.params as { districtSlug: string; categorySlug: string };
+    const [district, category, override] = await Promise.all([
+      prisma.district.findUnique({ where: { slug: districtSlug.toLowerCase() } }),
+      prisma.serviceCategory.findUnique({
+        where: { slug: categorySlug.toLowerCase() },
+        include: { services: { where: { active: true }, orderBy: { basePrice: "asc" } } },
+      }),
+      prisma.seoPageOverride.findUnique({
+        where: {
+          districtSlug_categorySlug: {
+            districtSlug: districtSlug.toLowerCase(),
+            categorySlug: categorySlug.toLowerCase(),
+          },
+        },
+      }),
+    ]);
+
+    if (!district || !category) {
+      return reply.code(404).send({ error: "District or service category not found" });
+    }
+
+    const providers = await prisma.providerProfile.findMany({
+      where: {
+        districtId: district.id,
+        verificationStatus: "APPROVED",
+        services: { some: { active: true, service: { categoryId: category.id } } },
+      },
+      orderBy: [{ avgRating: "desc" }, { totalReviews: "desc" }],
+      take: 10,
+      select: {
+        id: true,
+        displayName: true,
+        bio: true,
+        avgRating: true,
+        totalReviews: true,
+        reliabilityScore: true,
+        isEmergencyReady: true,
+        skillTier: true,
+        services: {
+          where: { active: true, service: { categoryId: category.id } },
+          include: { service: true },
+        },
+      },
+    });
+
+    return { district, category, providers, override };
+  });
 }

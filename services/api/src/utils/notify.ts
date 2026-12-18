@@ -1,5 +1,6 @@
 import { prisma } from "./db";
 import { emitToUser } from "./realtime";
+import { triggerOutboxNow } from "./notificationWorker";
 
 export type NotifyChannel = "IN_APP" | "WHATSAPP" | "PUSH" | "SMS";
 
@@ -29,4 +30,7 @@ export async function notifyUser(
     body: opts.body,
     ...(opts.payload ?? {}),
   });
+  if (channels.some((c) => c === "PUSH" || c === "WHATSAPP")) {
+    triggerOutboxNow();
+  }
 }

@@ -46,6 +46,8 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
       district?: { name: string } | null;
       credentials?: SkillCredentialItem[];
       showLocation: boolean;
+      comboDiscountEnabled?: boolean;
+      comboDiscountPct?: number;
       lat?: number;
       lng?: number;
       subServices?: { id: string; name: string; price: number; unit: string; description?: string | null }[];
@@ -88,6 +90,7 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
   });
   const [savedAddrs, setSavedAddrs] = useState<SavedAddr[]>([]);
   const [forFamily, setForFamily] = useState(false);
+  const [cartQtyMap, setCartQtyMap] = useState<Record<string, number>>({});
   const [form, setForm] = useState<WizardFormState>({
     serviceId: "",
     scheduledAt: "",
@@ -267,9 +270,13 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
         ...serviceDetails,
         ...(addOns.length > 0 ? { selectedAddOns: addOns.join(", ") } : {}),
       };
+      const items = Object.entries(cartQtyMap)
+        .filter(([, q]) => q > 0)
+        .map(([serviceId, qty]) => ({ serviceId, qty }));
       const res = await api().post<{ booking: { id: string } }>("/bookings", {
         providerId: data?.provider.userId ?? "",
         serviceId: form.serviceId,
+        ...(items.length > 0 ? { items } : {}),
         scheduledAt: form.scheduledAt,
         addressText: form.addressText,
         ...(form.landmark.trim() ? { landmark: form.landmark.trim() } : {}),
@@ -447,6 +454,15 @@ export default function ProviderDetail({ params }: { params: Promise<{ id: strin
           onToggleAddOn={(subId) =>
             setSelectedAddOnIds((prev) => (prev.includes(subId) ? prev.filter((x) => x !== subId) : [...prev, subId]))
           }
+          cartQtyMap={cartQtyMap}
+          onSetCartQty={(svcId, qty) => {
+            setCartQtyMap((prev) => {
+              const next = { ...prev, [svcId]: Math.max(0, Math.min(10, qty)) };
+              if (qty > 0) setForm((f) => ({ ...f, serviceId: svcId }));
+              return next;
+            });
+          }}
+          comboDiscountPct={data.provider.comboDiscountEnabled !== false ? (data.provider.comboDiscountPct ?? 10) : 0}
           form={form}
           onChangeForm={setForm}
           serviceDetails={serviceDetails}

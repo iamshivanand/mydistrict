@@ -12,6 +12,7 @@ import type { ProviderServiceItem } from "../api";
 import { ServiceCustomizer } from "./ServiceCustomizer";
 import { useLang } from "../i18n";
 import { COLORS } from "../theme";
+import { computeCartBundlePricing } from "@mydistrict/shared-types";
 
 interface SlotItem {
   hour: number;
@@ -30,6 +31,9 @@ interface Props {
   services: ProviderServiceItem[];
   serviceId: string;
   onSelectService: (id: string) => void;
+  cartQtyMap?: Record<string, number>;
+  onSetCartQty?: (serviceId: string, qty: number) => void;
+  comboDiscountPct?: number;
   activeService?: ProviderServiceItem;
   serviceDetails: Record<string, unknown>;
   onChangeServiceDetails: (next: Record<string, unknown>) => void;
@@ -91,11 +95,28 @@ export function BookingStepper(props: Props) {
   ];
 
   const basePrice = props.activeService?.price ?? 0;
+  const cartEntries = useMemo(() => {
+    const map = props.cartQtyMap ?? {};
+    const list: Array<{ price: number; qty: number }> = [];
+    for (const s of props.services) {
+      const q = map[s.serviceId] ?? 0;
+      if (q > 0) list.push({ price: s.price, qty: q });
+    }
+    if (list.length === 0 && props.activeService) {
+      list.push({ price: props.activeService.price, qty: 1 });
+    }
+    return list;
+  }, [props.cartQtyMap, props.services, props.activeService]);
+  const bundle = useMemo(
+    () => computeCartBundlePricing(cartEntries, props.comboDiscountPct ?? 10),
+    [cartEntries, props.comboDiscountPct]
+  );
   const estDetailsRaw = Number(String(props.serviceDetails.estimatedTotal ?? "").replace(/[^\d]/g, "")) || basePrice;
   const customDelta = Math.max(0, estDetailsRaw - basePrice);
   const addOnTotal = (props.activeService?.subServices ?? [])
     .filter((sub) => props.selectedAddOns[sub.name])
     .reduce((sum, sub) => sum + sub.price, 0);
+  const displayTotal = Math.max(0, bundle.totalAfterBundle + customDelta + addOnTotal - props.couponDiscount);
 
   const groupedServices = useMemo(() => {
     const map = new Map<string, { title: string; items: ProviderServiceItem[] }>();
@@ -174,7 +195,8 @@ export function BookingStepper(props: Props) {
             <View key={grp.title} style={{ gap: 6 }}>
               {groupedServices.length > 1 && <Text style={styles.groupHeading}>{grp.title}</Text>}
               {grp.items.map((s) => {
-                const active = props.serviceId === s.serviceId;
+                const qty = props.cartQtyMap?.[s.serviceId] ?? 0;
+                const active = props.serviceId === s.serviceId || qty > 0;
                 return (
                   <TouchableOpacity
                     key={s.serviceId}
@@ -186,10 +208,39 @@ export function BookingStepper(props: Props) {
                         {active ? "● " : "○ "}{s.service.name}
                       </Text>
                       <Text style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>
-                        ⏱ ~{s.durationMin ?? 60} min · {s.service.category?.name ?? "Verified Service"}
+                        ⏱ ~{s.durationMin ?? 60} min · ₹{s.price}
                       </Text>
                     </View>
-                    <Text style={styles.priceText}>₹{s.price}</Text>
+                    {props.onSetCartQty ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        {qty > 0 ? (
+                          <>
+                            <TouchableOpacity
+                              style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, borderWidth: 1, borderColor: COLORS.border, backgroundColor: "#fff" }}
+                              onPress={() => props.onSetCartQty!(s.serviceId, qty - 1)}
+                            >
+                              <Text style={{ fontWeight: "800" }}>−</Text>
+                            </TouchableOpacity>
+                            <Text style={{ fontWeight: "800", fontSize: 13 }}>{qty}</Text>
+                            <TouchableOpacity
+                              style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: COLORS.primary }}
+                              onPress={() => props.onSetCartQty!(s.serviceId, qty + 1)}
+                            >
+                              <Text style={{ fontWeight: "800", color: "#fff" }}>+</Text>
+                            </TouchableOpacity>
+                          </>
+                        ) : (
+                          <TouchableOpacity
+                            style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: COLORS.primary, backgroundColor: "#fff" }}
+                            onPress={() => props.onSetCartQty!(s.serviceId, 1)}
+                          >
+                            <Text style={{ fontWeight: "700", fontSize: 12, color: COLORS.primary }}>+ Add</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ) : (
+                      <Text style={styles.priceText}>₹{s.price}</Text>
+                    )}
                   </TouchableOpacity>
                 );
               })}
@@ -430,7 +481,7 @@ export function BookingStepper(props: Props) {
           onPress={() => setBreakdownOpen((v) => !v)}
         >
           <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.ink2 }}>
-            🧾 {t.priceBreakdown}: ₹{props.finalEstimate}
+            🧾 {t.priceBreakdown}: ₹{displayTotal}
           </Text>
           <Text style={{ fontSize: 11.5, fontWeight: "700", color: COLORS.primary }}>
             {breakdownOpen ? "Hide ▲" : "Details ▼"}
@@ -438,11 +489,12 @@ export function BookingStepper(props: Props) {
         </TouchableOpacity>
         {breakdownOpen && (
           <View style={{ marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: COLORS.border, gap: 3 }}>
-            <View style={styles.bRow}><Text style={styles.bLbl}>{t.baseService}</Text><Text style={styles.bVal}>₹{basePrice}</Text></View>
+            <View style={styles.bRow}><Text style={styles.bLbl}>{t.baseService} ({bundle.totalQty})</Text><Text style={styles.bVal}>₹{bundle.subtotal}</Text></View>
+            {bundle.bundleDiscount > 0 && <View style={styles.bRow}><Text style={[styles.bLbl, { color: COLORS.success }]}>🎉 Combo ({bundle.comboDiscountPct}% OFF)</Text><Text style={[styles.bVal, { color: COLORS.success }]}>-₹{bundle.bundleDiscount}</Text></View>}
             {customDelta > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.customizations}</Text><Text style={styles.bVal}>+₹{customDelta}</Text></View>}
             {addOnTotal > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.addOns}</Text><Text style={styles.bVal}>+₹{addOnTotal}</Text></View>}
             {props.couponDiscount > 0 && <View style={styles.bRow}><Text style={styles.bLbl}>{t.couponDiscount}</Text><Text style={[styles.bVal, { color: COLORS.success }]}>-₹{props.couponDiscount}</Text></View>}
-            <View style={styles.bRow}><Text style={[styles.bLbl, { fontWeight: "800", color: COLORS.ink }]}>{t.finalEstimate}</Text><Text style={[styles.bVal, { fontWeight: "800", color: COLORS.primary }]}>₹{props.finalEstimate}</Text></View>
+            <View style={styles.bRow}><Text style={[styles.bLbl, { fontWeight: "800", color: COLORS.ink }]}>{t.finalEstimate}</Text><Text style={[styles.bVal, { fontWeight: "800", color: COLORS.primary }]}>₹{displayTotal}</Text></View>
           </View>
         )}
       </View>
@@ -463,7 +515,7 @@ export function BookingStepper(props: Props) {
 
         {step < 4 ? (
           <TouchableOpacity style={[styles.nextBtn, { flex: 1 }]} onPress={goNext}>
-            <Text style={styles.nextBtnText}>{t.continueBtn} · Est. ₹{props.finalEstimate} →</Text>
+            <Text style={styles.nextBtnText}>{t.continueBtn} · Est. ₹{displayTotal} →</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
@@ -474,7 +526,7 @@ export function BookingStepper(props: Props) {
             {props.submitting ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.nextBtnText}>{t.confirmBooking} · ₹{props.finalEstimate}</Text>
+              <Text style={styles.nextBtnText}>{t.confirmBooking} · ₹{displayTotal}</Text>
             )}
           </TouchableOpacity>
         )}
